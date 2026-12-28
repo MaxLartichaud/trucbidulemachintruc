@@ -135,9 +135,20 @@ jobs:
           test -s patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar
           file pumpkin/target/release/pumpkin
           TAG="latest"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}" --target "$GITHUB_SHA" --prerelease
+          (cd pumpkin/target/release && sha256sum pumpkin) > SHA256SUMS
+          (cd patchbukkit/rust/target/release && sha256sum libpatchbukkit.so) >> SHA256SUMS
+          (cd patchbukkit/java/patchbukkit/build/libs && sha256sum patchbukkit.jar) >> SHA256SUMS
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}" --target "$GITHUB_SHA" --prerelease
+          fi
           gh release upload "$TAG" \
             pumpkin/target/release/pumpkin \
             patchbukkit/rust/target/release/libpatchbukkit.so \
             patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar \
-            --clobber
+            SHA256SUMS --clobber
+          gh release edit "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}. SHA256SUMS contains checksums for all three binaries." --prerelease
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets --jq '{tagName,isDraft,isPrerelease,assets:[.assets[].name]}'
+          gh release view "$TAG" --json assets --jq '[.assets[].name] | sort == ["SHA256SUMS","libpatchbukkit.so","patchbukkit.jar","pumpkin"]' | grep -qx true
+          git fetch origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG" --force

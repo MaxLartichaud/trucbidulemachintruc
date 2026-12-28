@@ -79,31 +79,453 @@ index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..97f8e575a03a40a3809aacb32ef577ca
      duplicatesStrategy = DuplicatesStrategy.EXCLUDE
      manifest {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
-index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..c1f5b3757856959d9b94535576839e1779ab2229 100644
+index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..896ff32a9418e51cdb204fb518c552eb61725e4c 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
-@@ -386,8 +386,8 @@ public final class CommandBridge {
+@@ -29,7 +29,7 @@ import patchbukkit.command.RegisterCommandRequest;
+ public final class CommandBridge {
+ 
+     private static final Logger LOGGER = Logger.getLogger("PatchBukkit");
+-    private static final Set<String> REGISTERED_COMMANDS = ConcurrentHashMap.newKeySet();
++    private static final Map<String, String> REGISTERED_COMMANDS = new ConcurrentHashMap<>();
+     private static final Set<String> VANILLA_COMMANDS = ConcurrentHashMap.newKeySet();
+ 
+     private CommandBridge() {}
+@@ -86,10 +86,11 @@ public final class CommandBridge {
+             @Advice.Argument(0) PluginMeta pluginMeta,
+             @Advice.Argument(3) LiteralCommandNode<?> node,
+             @Advice.Argument(4) String description,
+-            @Advice.Argument(5) Collection<String> aliases
++            @Advice.Argument(5) Collection<String> aliases,
++            @Advice.Return Set<String> registered
+         ) {
+             if (node != null) {
+-                CommandBridge.onBrigadierCommandRegistered(pluginMeta, node.getLiteral(), description, aliases);
++                CommandBridge.onBrigadierCommandRegistered(pluginMeta, node.getLiteral(), description, aliases, registered);
+             }
+         }
+     }
+@@ -161,63 +162,34 @@ public final class CommandBridge {
+         String fallbackPrefix,
+         Command command
+     ) {
+-        if (label == null || command == null) return;
+-        LOGGER.info("[PatchBukkit] onSimpleCommandMapRegister: label='" + label + "' prefix='" + fallbackPrefix + "' cmd=" + command.getClass().getName() + " (" + command.getName() + ")");
++        if (label == null || command == null || isVanillaCommand(command)) return;
++        String key = label.trim().toLowerCase(java.util.Locale.ROOT);
++        if (key.isEmpty()) return;
+         if (map != null) {
+-            try {
+-                Map<String, Command> known = map.getKnownCommands();
+-                registerSlashVariants(known, label, fallbackPrefix, command);
+-                if (command.getAliases() != null) {
+-                    for (String alias : command.getAliases()) {
+-                        registerSlashVariants(known, alias, fallbackPrefix, command);
+-                    }
+-                }
+-            } catch (Throwable ignored) {}
+-        }
+-        onBukkitCommandRegistered(label, fallbackPrefix, command);
+-    }
+-
+-    private static void registerSlashVariants(
+-        Map<String, Command> known,
+-        String rawKey,
+-        String fallbackPrefix,
+-        Command command
+-    ) {
+-        if (known == null || rawKey == null || rawKey.isBlank()) return;
+-        String trimmed = rawKey.trim().toLowerCase(java.util.Locale.ROOT);
+-        boolean startsWithSlash = trimmed.startsWith("/");
+-        String clean = trimmed;
+-        while (clean.startsWith("/")) {
+-            clean = clean.substring(1).trim();
+-        }
+-        if (clean.isEmpty()) return;
+-        putIfMissing(known, clean, command);
+-        putIfMissing(known, "/" + clean, command);
+-        putIfMissing(known, "//" + clean, command);
+-        if (fallbackPrefix != null && !fallbackPrefix.isBlank()) {
+-            String pfx = fallbackPrefix.trim().toLowerCase(java.util.Locale.ROOT);
+-            putIfMissing(known, pfx + ":" + clean, command);
+-            putIfMissing(known, "/" + pfx + ":" + clean, command);
+-        }
+-    }
+-
+-    private static void putIfMissing(Map<String, Command> known, String key, Command command) {
+-        if (!known.containsKey(key)) {
+-            known.put(key, command);
++            // The private registration hook also runs for aliases that Paper rejected.
++            // The forwarding map is authoritative: never synthesize bare aliases for /commands.
++            if (map.getKnownCommands().get(key) != command) return;
+         }
++        onBukkitCommandRegistered(key, fallbackPrefix, command);
+     }
+ 
+     private static boolean isVanillaCommand(Command command) {
+         if (command == null) return false;
+         if (command instanceof org.bukkit.command.PluginIdentifiableCommand) return false;
+-        if (command instanceof org.bukkit.craftbukkit.command.VanillaCommandWrapper
+-            || command instanceof org.bukkit.command.defaults.BukkitCommand) {
+-            return true;
+-        }
++        if (command instanceof org.bukkit.craftbukkit.command.VanillaCommandWrapper) return true;
+         String className = command.getClass().getName();
+         return className.startsWith("net.minecraft.")
+             || className.startsWith("org.bukkit.craftbukkit.command.")
+-            || className.startsWith("org.bukkit.command.defaults.");
++            || className.startsWith("org.bukkit.command.defaults.")
++            || className.startsWith("co.aikar.timings.");
++    }
++
++    private static com.mojang.brigadier.CommandDispatcher<io.papermc.paper.command.brigadier.CommandSourceStack> paperDispatcher() {
++        try {
++            return PaperCommands.INSTANCE.getDispatcherInternal();
++        } catch (IllegalStateException ignored) {
++            return null;
++        }
+     }
+ 
+     public static void captureVanillaCommands(net.minecraft.server.dedicated.DedicatedServer server) {
+@@ -225,16 +197,17 @@ public final class CommandBridge {
+         CraftServer craftServer = server.server;
+         try {
+             for (Map.Entry<String, Command> entry : craftServer.getCommandMap().getKnownCommands().entrySet()) {
+-                if (entry.getKey() != null) {
++                if (entry.getKey() != null && isVanillaCommand(entry.getValue())) {
+                     VANILLA_COMMANDS.add(entry.getKey().trim().toLowerCase(java.util.Locale.ROOT));
+                 }
+             }
+         } catch (Throwable ignored) {}
+         try {
+-            var dispatcher = PaperCommands.INSTANCE.getDispatcherInternal();
++            var dispatcher = paperDispatcher();
+             if (dispatcher != null && dispatcher.getRoot() != null) {
+                 for (var child : dispatcher.getRoot().getChildren()) {
+-                    if (child instanceof LiteralCommandNode<?> lit && lit.getLiteral() != null) {
++                    if (child instanceof LiteralCommandNode<?> lit && lit.getLiteral() != null
++                        && lit.apiCommandMeta == null && !(lit instanceof io.papermc.paper.command.brigadier.bukkit.BukkitCommandNode)) {
+                         VANILLA_COMMANDS.add(lit.getLiteral().trim().toLowerCase(java.util.Locale.ROOT));
+                     }
+                 }
+@@ -246,12 +219,22 @@ public final class CommandBridge {
+         PluginMeta pluginMeta,
+         String label,
+         String description,
+-        Collection<String> aliases
++        Collection<String> aliases,
++        Set<String> registered
+     ) {
+         if (label == null || label.isBlank()) return;
+         String pluginName = pluginMeta != null ? pluginMeta.getName() : "paper";
+-        List<String> aliasList = aliases != null ? new ArrayList<>(aliases) : Collections.emptyList();
+-        registerCommand(label, description != null ? description : "", aliasList, pluginName);
++        List<String> aliasList = new ArrayList<>();
++        if (aliases != null && registered != null) {
++            for (String alias : aliases) {
++                if (registered.contains(alias)) aliasList.add(alias);
++            }
++        }
++        if (registered == null || registered.contains(label)) {
++            registerCommand(label, description != null ? description : "", aliasList, pluginName);
++        } else {
++            for (String alias : aliasList) registerCommand(alias, description != null ? description : "", Collections.emptyList(), pluginName);
++        }
+     }
+ 
+     public static void onBukkitCommandRegistered(String label, String fallbackPrefix, Command command) {
+@@ -268,59 +251,74 @@ public final class CommandBridge {
+                 }
+             }
+         }
+-        List<String> aliases = command.getAliases() != null ? command.getAliases() : Collections.emptyList();
+         String desc = command.getDescription() != null ? command.getDescription() : "";
+-        String pfx = (fallbackPrefix != null && !fallbackPrefix.isBlank()) ? fallbackPrefix : "plugin";
+-        registerCommand(label, desc, aliases, pfx);
++        String pfx = fallbackPrefix;
++        if (pfx == null || pfx.isBlank()) {
++            if (command instanceof org.bukkit.command.PluginIdentifiableCommand pc && pc.getPlugin() != null) {
++                pfx = pc.getPlugin().getName();
++            } else {
++                pfx = "paper";
++                for (org.bukkit.plugin.Plugin plugin : org.bukkit.Bukkit.getPluginManager().getPlugins()) {
++                    if (plugin.getClass().getClassLoader() == command.getClass().getClassLoader()) {
++                        pfx = plugin.getName();
++                        break;
++                    }
++                }
++            }
++        }
++        // Forward each accepted key independently. Alias ordering must not replace a different
++        // command that already owns the same spelling, and /p and p are distinct.
++        registerCommand(label, desc, Collections.emptyList(), pfx);
+     }
+ 
+     public static void registerCommand(String name, String description, List<String> aliases, String pluginName) {
+         if (name == null) return;
+-        String trimmed = name.trim().toLowerCase(java.util.Locale.ROOT);
+-        boolean startsWithSlash = trimmed.startsWith("/");
+-        String clean = trimmed;
+-        while (clean.startsWith("/")) {
+-            clean = clean.substring(1).trim();
+-        }
+-        if (clean.isEmpty()) return;
+-        if (clean.startsWith("minecraft:") || clean.startsWith("bukkit:") || clean.startsWith("spigot:") || clean.startsWith("paper:")) {
+-            return;
+-        }
+-        String targetName = clean;
+-        if (clean.contains(":")) {
+-            return;
+-        }
+-        if (!REGISTERED_COMMANDS.add(targetName)) return;
++        String targetName = name.trim().toLowerCase(java.util.Locale.ROOT);
++        if (targetName.isEmpty() || targetName.chars().allMatch(ch -> ch == '/') || targetName.contains(":")) return;
++        String owner = pluginName != null ? pluginName : "";
++        boolean primaryClaimed = claimCommand(targetName, owner);
++        List<String> filteredAliases = new ArrayList<>();
+         if (aliases != null) {
+             for (String alias : aliases) {
+-                if (alias != null && !alias.isBlank()) {
+-                    String aTrim = alias.trim().toLowerCase(java.util.Locale.ROOT);
+-                    String aClean = aTrim;
+-                    while (aClean.startsWith("/")) {
+-                        aClean = aClean.substring(1).trim();
+-                    }
+-                    if (!aClean.isEmpty() && !aClean.contains(":")) {
+-                        REGISTERED_COMMANDS.add(aClean);
+-                    }
+-                }
++                if (alias == null || alias.isBlank()) continue;
++                String normalized = alias.trim().toLowerCase(java.util.Locale.ROOT);
++                if (normalized.equals(targetName) || normalized.contains(":") || normalized.chars().allMatch(ch -> ch == '/')) continue;
++                if (claimCommand(normalized, owner)) filteredAliases.add(normalized);
+             }
+         }
+ 
++        if (!primaryClaimed) {
++            for (String alias : filteredAliases) mirrorCommand(alias, description, Collections.emptyList(), owner);
++            return;
++        }
++        mirrorCommand(targetName, description, filteredAliases, owner);
++    }
++
++    private static void mirrorCommand(String name, String description, List<String> aliases, String owner) {
+         try {
+             var request = RegisterCommandRequest.newBuilder()
+-                .setCmdName(targetName)
+-                .addAllAliases(aliases != null ? aliases : Collections.emptyList())
++                .setCmdName(name)
++                .addAllAliases(aliases)
+                 .setDescription(description != null ? description : "")
+-                .setPluginName(pluginName != null ? pluginName : "")
++                .setPluginName(owner)
+                 .build();
+             NativeBridgeFfi.registerCommand(request);
+-            LOGGER.info("[PatchBukkit] Mirrored command '" + targetName + "' to Pumpkin (" + pluginName + ")");
++            LOGGER.info("[PatchBukkit] Mirrored command '" + name + "' to Pumpkin (" + owner + ")");
+         } catch (Throwable t) {
+-            REGISTERED_COMMANDS.remove(targetName);
+-            LOGGER.log(Level.WARNING, "Failed to register command to native bridge: " + targetName, t);
++            REGISTERED_COMMANDS.remove(name, owner);
++            for (String alias : aliases) REGISTERED_COMMANDS.remove(alias, owner);
++            LOGGER.log(Level.WARNING, "Failed to register command to native bridge: " + name, t);
+         }
+     }
+ 
++    private static boolean claimCommand(String name, String owner) {
++        String existing = REGISTERED_COMMANDS.putIfAbsent(name, owner);
++        if (existing == null) return true;
++        if (existing.equalsIgnoreCase(owner)) return false;
++        if (owner.isEmpty() || "paper".equalsIgnoreCase(owner)) return false;
++        return REGISTERED_COMMANDS.replace(name, existing, owner);
++    }
++
+     private static volatile int lastKnownCommandCount = -1;
+ 
+     public static void checkAndSyncIfNeeded() {
+@@ -351,33 +349,19 @@ public final class CommandBridge {
+             String key = entry.getKey();
+             if (key == null) continue;
+             String cleanKey = key.trim().toLowerCase(java.util.Locale.ROOT);
+-            boolean isPluginCommand = cmd instanceof org.bukkit.command.PluginIdentifiableCommand;
+-            if (!isPluginCommand && VANILLA_COMMANDS.contains(cleanKey)) continue;
+-
+-            String pluginName = "plugin";
+-            if (cmd instanceof org.bukkit.command.PluginIdentifiableCommand pic && pic.getPlugin() != null) {
+-                pluginName = pic.getPlugin().getName();
+-            }
+-
+-            if (cleanKey.contains(":")) {
+-                String bare = cleanKey.substring(cleanKey.indexOf(':') + 1).trim();
+-                if (!bare.isEmpty() && (isPluginCommand || !VANILLA_COMMANDS.contains(bare))) {
+-                    onBukkitCommandRegistered(bare, pluginName, cmd);
+-                }
+-            }
+-            onBukkitCommandRegistered(cleanKey, pluginName, cmd);
++            if (cleanKey.contains(":")) continue;
++            onBukkitCommandRegistered(cleanKey, null, cmd);
          }
  
          try {
+-            var dispatcher = PaperCommands.INSTANCE.getDispatcherInternal();
++            var dispatcher = paperDispatcher();
+             if (dispatcher != null && dispatcher.getRoot() != null) {
+                 for (var child : dispatcher.getRoot().getChildren()) {
+                     if (child instanceof LiteralCommandNode<?> lit) {
+                         String literal = lit.getLiteral();
+                         if (literal == null) continue;
+-                        String lower = literal.trim().toLowerCase(java.util.Locale.ROOT);
+-                        if (VANILLA_COMMANDS.contains(lower)) continue;
+-                        registerCommand(literal, "", Collections.emptyList(), "paper");
++                        if (lit.apiCommandMeta == null || lit.apiCommandMeta.pluginMeta() == null) continue;
++                        registerCommand(literal, lit.apiCommandMeta.description(), Collections.emptyList(), lit.apiCommandMeta.pluginMeta().getName());
+                     }
+                 }
+             }
+@@ -385,24 +369,8 @@ public final class CommandBridge {
+             LOGGER.log(Level.FINE, "PaperCommands dispatcher not available for sync", t);
+         }
+ 
+-        try {
 -            if (server.getCommands() != null && server.getCommands().getDispatcher() != null) {
 -                var nmsDispatcher = server.getCommands().getDispatcher();
-+            if (server.getCommands() != null && server.getCommands().upstreamDispatcher != null) {
-+                var nmsDispatcher = server.getCommands().upstreamDispatcher;
-                 if (nmsDispatcher.getRoot() != null) {
-                     for (var child : nmsDispatcher.getRoot().getChildren()) {
-                         if (child instanceof LiteralCommandNode<?> lit) {
-@@ -583,8 +583,8 @@ public final class CommandBridge {
-                     String raw = fullCommand.startsWith("/") ? fullCommand.substring(1) : fullCommand;
-                     var nmsCommands = HeadlessPaperServer.get().getCommands();
-                     var nmsSource = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
+-                if (nmsDispatcher.getRoot() != null) {
+-                    for (var child : nmsDispatcher.getRoot().getChildren()) {
+-                        if (child instanceof LiteralCommandNode<?> lit) {
+-                            String literal = lit.getLiteral();
+-                            if (literal == null) continue;
+-                            String lower = literal.trim().toLowerCase(java.util.Locale.ROOT);
+-                            if (VANILLA_COMMANDS.contains(lower)) continue;
+-                            registerCommand(literal, "", Collections.emptyList(), "minecraft");
+-                        }
+-                    }
+-                }
+-            }
+-        } catch (Throwable t) {
+-            LOGGER.log(Level.FINE, "NMS Commands dispatcher not available for sync", t);
+-        }
++        // The NMS dispatcher contains Minecraft roots and Paper plugin commands already mirrored
++        // by PaperCommands or Bukkit; don't mirror vanilla commands into Pumpkin's plugin tree.
+     }
+ 
+     private static org.bukkit.command.CommandSender resolveSender(
+@@ -505,11 +473,13 @@ public final class CommandBridge {
+                         LOGGER.info("[PatchBukkit] ServerCommandEvent was cancelled (handled by plugin) for: " + commandLabel(cmdWithoutSlash));
+                         return true;
+                     }
+-                    if (event.getCommand() != null) {
+-                        cmdWithoutSlash = event.getCommand().trim();
+-                        if (cmdWithoutSlash.startsWith("/")) {
+-                            cmdWithoutSlash = cmdWithoutSlash.substring(1).trim();
+-                        }
++                    if (event.getCommand() != null && !event.getCommand().equals(cmdWithoutSlash)) {
++                        String changed = event.getCommand().trim();
++                        String token = changed.split("(?U)\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
++                        boolean exact = HeadlessPaperServer.isBooted()
++                            && HeadlessPaperServer.get().server.getCommandMap().getCommand(token) != null;
++                        if (changed.startsWith("/") && !exact) changed = changed.substring(1).trim();
++                        cmdWithoutSlash = changed;
+                     }
+                 } catch (Throwable t) {
+                     LOGGER.log(Level.WARNING, "[PatchBukkit] Error firing ServerCommandEvent for: " + commandLabel(cmdWithoutSlash), redacted(t));
+@@ -518,6 +488,8 @@ public final class CommandBridge {
+ 
+             if (HeadlessPaperServer.isBooted()) {
+                 try {
++                    Boolean pluginHandled = dispatchBrigadierPlugin(sender, cmdWithoutSlash);
++                    if (pluginHandled != null) return pluginHandled;
+                     boolean handled = HeadlessPaperServer.get().server.dispatchCommand(sender, cmdWithoutSlash);
+                     LOGGER.info("[PatchBukkit] dispatchCommand('" + commandLabel(cmdWithoutSlash) + "') sender=" + sender.getName()
+                         + " (" + sender.getClass().getSimpleName() + ") -> " + handled);
+@@ -547,6 +519,33 @@ public final class CommandBridge {
+         }
+     }
+ 
++    /** Returns null only when the label isn't a Paper plugin command. */
++    private static Boolean dispatchBrigadierPlugin(org.bukkit.command.CommandSender sender, String commandLine) {
++        String token = commandLine.split("(?U)\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
++        if (token.isEmpty()) return null;
++        var dispatcher = paperDispatcher();
++        var node = dispatcher != null ? dispatcher.getRoot().getChild(token) : null;
++        if (node instanceof LiteralCommandNode<?> literal && literal.apiCommandMeta != null
++            && literal.apiCommandMeta.pluginMeta() != null) {
++            try {
++                var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
++                dispatcher.execute(dispatcher.parse(commandLine, source));
++            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
++                sender.sendMessage(io.papermc.paper.command.brigadier.MessageComponentSerializer.message().deserialize(e.getRawMessage()));
++            } catch (Throwable t) {
++                LOGGER.log(Level.WARNING, "[PatchBukkit] Plugin Brigadier command threw for '" + commandLabel(commandLine) + "'", redacted(t));
++            }
++            return true;
++        }
++        Command mapped = HeadlessPaperServer.get().server.getCommandMap().getCommand(token);
++        if (mapped != null && !isVanillaCommand(mapped)
++            && (node instanceof io.papermc.paper.command.brigadier.bukkit.BukkitCommandNode
++                || mapped instanceof org.bukkit.command.PluginIdentifiableCommand || REGISTERED_COMMANDS.containsKey(token))) {
++            return HeadlessPaperServer.get().server.getCommandMap().dispatch(sender, commandLine);
++        }
++        return null;
++    }
++
+     public static String[] tabCompleteRaw(
+         String senderUuid,
+         String senderName,
+@@ -575,25 +574,36 @@ public final class CommandBridge {
+                     loc = new org.bukkit.Location(world, x, y, z);
+                 }
+             }
+-            List<String> list = HeadlessPaperServer.isBooted()
+-                ? HeadlessPaperServer.get().server.getCommandMap().tabComplete(sender, fullCommand, loc)
+-                : org.bukkit.Bukkit.getServer().getCommandMap().tabComplete(sender, fullCommand, loc);
+-            if ((list == null || list.isEmpty()) && HeadlessPaperServer.isBooted()) {
+-                try {
+-                    String raw = fullCommand.startsWith("/") ? fullCommand.substring(1) : fullCommand;
+-                    var nmsCommands = HeadlessPaperServer.get().getCommands();
+-                    var nmsSource = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
 -                    var parseResults = nmsCommands.getDispatcher().parse(raw, nmsSource);
 -                    var suggestions = nmsCommands.getDispatcher()
-+                    var parseResults = nmsCommands.upstreamDispatcher.parse(raw, nmsSource);
-+                    var suggestions = nmsCommands.upstreamDispatcher
-                         .getCompletionSuggestions(parseResults)
-                         .get(250, java.util.concurrent.TimeUnit.MILLISECONDS);
-                     if (suggestions != null && !suggestions.isEmpty()) {
+-                        .getCompletionSuggestions(parseResults)
+-                        .get(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+-                    if (suggestions != null && !suggestions.isEmpty()) {
+-                        list = new ArrayList<>();
+-                        for (var s : suggestions.getList()) {
+-                            list.add(s.getText());
++            String raw = fullCommand.startsWith("/") ? fullCommand.substring(1) : fullCommand;
++            String token = raw.split("(?U)\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
++            List<String> list = null;
++            if (HeadlessPaperServer.isBooted()) {
++                var dispatcher = paperDispatcher();
++                var node = dispatcher != null ? dispatcher.getRoot().getChild(token) : null;
++                if (node instanceof LiteralCommandNode<?> literal && literal.apiCommandMeta != null
++                    && literal.apiCommandMeta.pluginMeta() != null) {
++                    try {
++                        var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
++                        var suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse(raw, source))
++                            .get(250, java.util.concurrent.TimeUnit.MILLISECONDS);
++                        if (suggestions != null && !suggestions.isEmpty()) {
++                            list = new ArrayList<>();
++                            int start = raw.lastIndexOf(' ') + 1;
++                            int suggestionStart = suggestions.getRange().getStart();
++                            for (var suggestion : suggestions.getList()) {
++                                String value = suggestion.getText();
++                                if (suggestionStart < start && start <= raw.length()) {
++                                    String prefix = raw.substring(suggestionStart, start);
++                                    if (value.startsWith(prefix)) value = value.substring(prefix.length());
++                                }
++                                list.add(value);
++                            }
+                         }
+-                    }
+-                } catch (Throwable ignored) {}
++                    } catch (Throwable ignored) {}
++                }
++                if (list == null) list = HeadlessPaperServer.get().server.getCommandMap().tabComplete(sender, raw, loc);
++            } else {
++                list = org.bukkit.Bukkit.getServer().getCommandMap().tabComplete(sender, raw, loc);
+             }
+             if (list == null || list.isEmpty()) {
+                 return new String[0];
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..89d8e280b3db283768758e0f6cdfed58af6fdd06
@@ -942,6 +1364,58 @@ index 0000000000000000000000000000000000000000..92cce796f0164e6d31d48693396b2eac
 +        }
 +    }
 +}
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PlayerBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PlayerBridge.java
+index 67a14ef5e215b2f96349e952a9c1a2668cc256ea..9c858669476ed27ed5d25b9e7b9655fc7eaaca10 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PlayerBridge.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PlayerBridge.java
+@@ -227,6 +227,12 @@ public final class PlayerBridge {
+                 .visit(Advice.to(OnSendRawMessageAdvice.class).on(
+                     ElementMatchers.named("sendRawMessage").and(ElementMatchers.takesArguments(UUID.class, String.class))
+                 ))
++                .visit(Advice.to(OnSendAdventureMessageAdvice.class).on(
++                    ElementMatchers.named("sendMessage").and(
++                        ElementMatchers.takesArguments(Component.class)
++                            .or(ElementMatchers.takesArguments(Component.class, net.kyori.adventure.chat.ChatType.Bound.class))
++                    )
++                ))
+                 .visit(Advice.to(OnGetCompassTargetAdvice.class).on(
+                     ElementMatchers.named("getCompassTarget").and(ElementMatchers.takesNoArguments())
+                 ))
+@@ -773,12 +779,19 @@ public final class PlayerBridge {
+         }
+     }
+ 
++    public static void pushAdventureMessageToPumpkin(CraftPlayer player, net.kyori.adventure.text.Component component) {
++        if (component == null) return;
++        pushRawMessageToPumpkin(player, net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection().serialize(component));
++    }
++
+     public static void pushRawMessageToPumpkin(CraftPlayer player, String message) {
+         if (player == null || message == null || !NativeFastPathFfi.isInitialized() || SYNCING.get()) return;
+         ServerPlayer sp = player.getHandle();
+         if (sp == null) return;
+         if (sp.connection != null && sp.connection.connection != null && sp.connection.connection.channel != null) {
+-            return;
++            if (sp.connection.connection.channel instanceof org.patchbukkit.network.PatchBukkitVirtualChannel virtual
++                && (virtual.hasCustomPipelineHandlers() || virtual.hasOutboundEncoder())) return;
++            if (!(sp.connection.connection.channel instanceof org.patchbukkit.network.PatchBukkitVirtualChannel)) return;
+         }
+         SYNCING.set(true);
+         try {
+@@ -1747,6 +1760,13 @@ public final class PlayerBridge {
+         }
+     }
+ 
++    public static final class OnSendAdventureMessageAdvice {
++        @Advice.OnMethodExit
++        public static void onExit(@Advice.This CraftPlayer player, @Advice.Argument(0) Component component) {
++            PlayerBridge.pushAdventureMessageToPumpkin(player, component);
++        }
++    }
++
+     public static final class OnSendRawMessageAdvice {
+         @Advice.OnMethodExit
+         public static void onExit(@Advice.This CraftPlayer player, @Advice.Argument(1) String message) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
 index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735fcfcf1a4d 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
@@ -1346,7 +1820,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..414d1c4e1dcf7eb86042f30629c9f48a
  
          @Override
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java
-index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..b4fdaa56ddc2817fc9741538e4a26a5b1c73c54e 100644
+index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..91735cffb57f8b0fe22d83043f05311ef7525f94 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java
 @@ -117,6 +117,10 @@ public class PatchBukkitVirtualChannel extends EmbeddedChannel {
@@ -1360,11 +1834,104 @@ index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..b4fdaa56ddc2817fc9741538e4a26a5b
          return this;
      }
  
+@@ -198,6 +202,10 @@ public class PatchBukkitVirtualChannel extends EmbeddedChannel {
+         return pipeline().get("decoder") instanceof net.minecraft.network.PacketDecoder;
+     }
+ 
++    public boolean hasOutboundEncoder() {
++        return pipeline().get("encoder") instanceof net.minecraft.network.PacketEncoder;
++    }
++
+     public void setSuppressOutboundBridge(boolean suppress) {
+         this.suppressOutboundBridge = suppress;
+     }
+@@ -223,7 +231,10 @@ public class PatchBukkitVirtualChannel extends EmbeddedChannel {
+                         int readable = buf.readableBytes();
+                         if (readable > 0 && !suppressOutboundBridge) {
+                             try {
+-                                if (!org.patchbukkit.bridge.NativeFastPathFfi.sendRawPacket(playerUuid, buf)) {
++                                // FFM's observer is a separate index view: never let a native call
++                                // advance the original ByteBuf's reader index before fallback encoding.
++                                ByteBuf observer = buf.duplicate();
++                                if (!org.patchbukkit.bridge.NativeFastPathFfi.sendRawPacket(playerUuid, observer)) {
+                                     byte[] bytes = new byte[readable];
+                                     buf.getBytes(buf.readerIndex(), bytes);
+                                     patchbukkit.bridge.NativeBridgeFfi.sendRawPacket(
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
-index 2292831fa7e46b7fac2657f24d6e543ce57877b2..a8e14c18abc92f1ad1ce17c42758e1e92637b91c 100644
+index 2292831fa7e46b7fac2657f24d6e543ce57877b2..bf144f3c5132510f674b8febd65e8ca64e3d1052 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
-@@ -563,6 +563,11 @@ public final class VirtualChannelManager {
+@@ -37,7 +37,8 @@ public final class VirtualChannelManager {
+     /**
+      * Entrypoint invoked by Rust's {@code EventManager::register_player} over JNI.
+      */
+-    public static void registerPlayer(String uuidStr, String name, boolean isOp, int entityId) {
++    public static synchronized void registerPlayer(String uuidStr, String name, boolean isOp, int entityId) {
++        Boolean previous = org.patchbukkit.bootstrap.HeadlessPaperServer.enterPrimaryThread();
+         try {
+             UUID uuid = UUID.fromString(uuidStr);
+             net.minecraft.server.level.ServerPlayer sp =
+@@ -49,6 +50,8 @@ public final class VirtualChannelManager {
+             }
+         } catch (Throwable t) {
+             LOGGER.log(Level.SEVERE, "Failed to register player: " + name, t);
++        } finally {
++            org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(previous);
+         }
+     }
+ 
+@@ -60,6 +63,19 @@ public final class VirtualChannelManager {
+         UUID uuid,
+         String name,
+         int entityId
++    ) {
++        Boolean previous = org.patchbukkit.bootstrap.HeadlessPaperServer.enterPrimaryThread();
++        try {
++            return getOrCreateServerPlayerInternal(uuid, name, entityId);
++        } finally {
++            org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(previous);
++        }
++    }
++
++    private net.minecraft.server.level.ServerPlayer getOrCreateServerPlayerInternal(
++        UUID uuid,
++        String name,
++        int entityId
+     ) {
+         if (uuid == null) return null;
+         net.minecraft.server.level.ServerPlayer existing = serverPlayers.get(uuid);
+@@ -263,16 +279,21 @@ public final class VirtualChannelManager {
+         net.minecraft.server.level.ServerPlayer sp
+     ) {
+         if (level == null || sp == null) return;
++        Boolean previous = org.patchbukkit.bootstrap.HeadlessPaperServer.enterPrimaryThread();
+         try {
+-            if (level.getEntity(sp.getUUID()) == null) {
+-                level.moonrise$getEntityLookup().addNewEntity(sp);
+-            }
+-        } catch (Throwable ignored) {}
+-        try {
+-            if (!level.players().contains(sp)) {
+-                level.players().add(sp);
+-            }
+-        } catch (Throwable ignored) {}
++            try {
++                if (level.getEntity(sp.getUUID()) == null) {
++                    level.moonrise$getEntityLookup().addNewEntity(sp);
++                }
++            } catch (Throwable ignored) {}
++            try {
++                if (!level.players().contains(sp)) {
++                    level.players().add(sp);
++                }
++            } catch (Throwable ignored) {}
++        } finally {
++            org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(previous);
++        }
+     }
+ 
+     public static void updatePlayerEntityId(
+@@ -563,6 +584,11 @@ public final class VirtualChannelManager {
              net.minecraft.network.ProtocolInfo<net.minecraft.network.protocol.game.ClientGamePacketListener> outboundProtocol,
              net.minecraft.network.Connection connection
      ) {
@@ -1376,7 +1943,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..a8e14c18abc92f1ad1ce17c42758e1e9
          try {
              net.minecraft.server.network.ServerConnectionListener scl = dedicatedServer.getConnection();
              if (scl != null) {
-@@ -643,7 +648,7 @@ public final class VirtualChannelManager {
+@@ -643,7 +669,7 @@ public final class VirtualChannelManager {
              if (channel.pipeline().get("encoder") != null) {
                  channel.pipeline().replace("encoder", "encoder", new net.minecraft.network.PacketEncoder<>(outboundProtocol));
              }
@@ -1386,7 +1953,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..a8e14c18abc92f1ad1ce17c42758e1e9
              }
  
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
-index 4578528d439c9a4e642655d7553ceb636a28febd..e68a6996f1b308d8075786858cd4447b65832d55 100644
+index 4578528d439c9a4e642655d7553ceb636a28febd..ce0e113801b86bcf926deb6a9d2ba60fb07788fc 100644
 --- a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 +++ b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 @@ -191,15 +191,15 @@ public class HeadlessPaperServerTest {
@@ -1410,7 +1977,27 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..e68a6996f1b308d8075786858cd4447b
              assertTrue(Files.exists(root.resolve(file)), file + " should be created under the PatchBukkit root");
          }
      }
-@@ -251,6 +251,42 @@ public class HeadlessPaperServerTest {
+@@ -240,6 +240,19 @@ public class HeadlessPaperServerTest {
+ 
+         ClientboundSystemChatPacket decoded = ClientboundSystemChatPacket.STREAM_CODEC.decode(buf);
+         assertEquals("hi", decoded.content().getString());
++        assertFalse(decoded.overlay());
++
++        ClientboundSystemChatPacket axiom = new ClientboundSystemChatPacket(
++            PaperAdventure.asVanilla(Component.text("{\"canUseAxiom\":true}")), false);
++        RegistryFriendlyByteBuf axiomBuffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), server.registryAccess());
++        try {
++            ClientboundSystemChatPacket.STREAM_CODEC.encode(axiomBuffer, axiom);
++            ClientboundSystemChatPacket axiomDecoded = ClientboundSystemChatPacket.STREAM_CODEC.decode(axiomBuffer);
++            assertEquals("{\"canUseAxiom\":true}", axiomDecoded.content().getString());
++            assertFalse(axiomDecoded.overlay());
++        } finally {
++            axiomBuffer.release();
++        }
+     }
+ 
+     @Test
+@@ -251,6 +264,42 @@ public class HeadlessPaperServerTest {
          assertNotNull(org.bukkit.damage.DamageType.ARROW);
      }
  
@@ -1453,6 +2040,86 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..e68a6996f1b308d8075786858cd4447b
      @Test
      void shadowOverworldIsLoaded() {
          assertNotNull(server.getLevel(net.minecraft.world.level.Level.OVERWORLD), "Shadow overworld must exist in MinecraftServer");
+@@ -466,6 +515,79 @@ public class HeadlessPaperServerTest {
+         assertEquals("candidate1", completions[0]);
+     }
+ 
++    @Test
++    void slashCommandsAndAliasesKeepTheirExactOwners() {
++        java.util.concurrent.atomic.AtomicInteger bareRuns = new java.util.concurrent.atomic.AtomicInteger();
++        java.util.concurrent.atomic.AtomicInteger slashRuns = new java.util.concurrent.atomic.AtomicInteger();
++        java.util.concurrent.atomic.AtomicReference<String> bareLabel = new java.util.concurrent.atomic.AtomicReference<>();
++        java.util.concurrent.atomic.AtomicReference<String> slashLabel = new java.util.concurrent.atomic.AtomicReference<>();
++        org.bukkit.command.Command bare = new org.bukkit.command.Command("collisiontest") {
++            @Override public boolean execute(org.bukkit.command.CommandSender sender, String label, String[] args) {
++                bareLabel.set(label);
++                bareRuns.incrementAndGet();
++                return true;
++            }
++        };
++        org.bukkit.command.Command slash = new org.bukkit.command.Command("collisiontest") {
++            @Override public boolean execute(org.bukkit.command.CommandSender sender, String label, String[] args) {
++                slashLabel.set(label);
++                slashRuns.incrementAndGet();
++                return true;
++            }
++        };
++        server.server.getCommandMap().register("collisionbare", bare);
++        server.server.getCommandMap().register("/collisiontest", "collisionslash", slash);
++        assertSame(bare, server.server.getCommandMap().getCommand("collisiontest"));
++        assertSame(slash, server.server.getCommandMap().getCommand("/collisiontest"));
++        assertNull(server.server.getCommandMap().getCommand("//collisiontest"));
++
++        assertTrue(CommandBridge.dispatchRaw(null, "Console", true, "/collisiontest"));
++        assertTrue(CommandBridge.dispatchRaw(null, "Console", true, "//collisiontest"));
++        assertEquals(1, bareRuns.get());
++        assertEquals(1, slashRuns.get());
++        assertEquals("collisiontest", bareLabel.get());
++        assertEquals("/collisiontest", slashLabel.get());
++
++        java.util.concurrent.atomic.AtomicInteger aliasOwner = new java.util.concurrent.atomic.AtomicInteger();
++        java.util.concurrent.atomic.AtomicInteger primaryOwner = new java.util.concurrent.atomic.AtomicInteger();
++        org.bukkit.command.Command alias = new org.bukkit.command.Command("collisionprimary", "", "/collisionprimary", java.util.List.of("collisionowned")) {
++            @Override public boolean execute(org.bukkit.command.CommandSender sender, String label, String[] args) {
++                aliasOwner.incrementAndGet();
++                return true;
++            }
++        };
++        org.bukkit.command.Command owner = new org.bukkit.command.Command("collisionowned") {
++            @Override public boolean execute(org.bukkit.command.CommandSender sender, String label, String[] args) {
++                primaryOwner.incrementAndGet();
++                return true;
++            }
++        };
++        server.server.getCommandMap().register("collisionfirst", alias);
++        server.server.getCommandMap().register("collisionsecond", owner);
++        assertTrue(CommandBridge.dispatchRaw(null, "Console", true, "/collisionowned"));
++        assertEquals(1, primaryOwner.get());
++        assertEquals(0, aliasOwner.get());
++    }
++
++    @Test
++    void modernBrigadierPluginCallbackRunsSynchronously() {
++        org.bukkit.plugin.Plugin plugin = Bukkit.getPluginManager().getPlugin("ZzCore");
++        assertNotNull(plugin);
++        java.util.concurrent.atomic.AtomicInteger runs = new java.util.concurrent.atomic.AtomicInteger();
++        var node = com.mojang.brigadier.builder.LiteralArgumentBuilder
++            .<io.papermc.paper.command.brigadier.CommandSourceStack>literal("moderncollision")
++            .executes(context -> { runs.incrementAndGet(); return 1; })
++            .build();
++        java.util.Set<String> registered = io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.register(
++            plugin.getPluginMeta(), node, "test command", java.util.List.of("moderncollisionalias")
++        );
++        assertTrue(registered.contains("moderncollision"));
++        assertTrue(registered.contains("moderncollisionalias"));
++        assertTrue(CommandBridge.dispatchRaw(null, "Console", true, "/moderncollision"));
++        assertTrue(CommandBridge.dispatchRaw(null, "Console", true, "/moderncollisionalias"));
++        assertEquals(2, runs.get());
++    }
++
+     @Test
+     void playerCommandPreprocessAndDirectRegistrationWorks() {
+         org.bukkit.plugin.Plugin plugin = createMockPlugin("InterceptionPlugin");
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/WorldNameTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/WorldNameTest.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..19efd2d6a70185c855507b37c91da6850518c6d6
@@ -1522,7 +2189,7 @@ index e0c3067a7874c91ca3ef47b58bf47bb816ce636e..f10bd2135504e839771952f81cf01c59
          // Test player permission integration
          java.util.UUID uuid = java.util.UUID.randomUUID();
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
-index 01644b3c23487faa38c4743b6099377ba4db8bec..57e5adcf3a6e9d7bbc2e731db05d49e5d7094fa8 100644
+index 01644b3c23487faa38c4743b6099377ba4db8bec..6a485586f7a49c91a2bfca06f8709ae94aa1803b 100644
 --- a/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
 +++ b/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
 @@ -49,6 +49,38 @@ public class VirtualChannelPipelineTest {
@@ -1563,6 +2230,46 @@ index 01644b3c23487faa38c4743b6099377ba4db8bec..57e5adcf3a6e9d7bbc2e731db05d49e5
 +
      @Test
      public void testPlayerHandleAndChannelReflection() throws Exception {
+         UUID uuid = UUID.randomUUID();
+@@ -135,6 +167,39 @@ public class VirtualChannelPipelineTest {
+         assertNotNull(channel.pipeline().get("encrypt"));
+     }
+ 
++    @Test
++    public void testAdventureSystemChatUsesTheRealOutboundEncoder() {
++        UUID uuid = UUID.randomUUID();
++        ServerPlayer sp = VirtualChannelManager.getInstance().getOrCreateServerPlayer(uuid, "AxiomChat", 105);
++        assertNotNull(sp);
++        PatchBukkitVirtualChannel channel = (PatchBukkitVirtualChannel) sp.connection.connection.channel;
++        assertTrue(channel.hasOutboundEncoder());
++        java.util.concurrent.atomic.AtomicInteger packetId = new java.util.concurrent.atomic.AtomicInteger(-1);
++        java.util.concurrent.atomic.AtomicReference<net.minecraft.network.protocol.game.ClientboundSystemChatPacket> seen =
++            new java.util.concurrent.atomic.AtomicReference<>();
++        channel.pipeline().addBefore("encoder", "test_system_chat", new ChannelOutboundHandlerAdapter() {
++            @Override
++            public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception {
++                if (msg instanceof ByteBuf buf) {
++                    ByteBuf copy = buf.duplicate();
++                    int id = net.minecraft.network.VarInt.read(copy);
++                    net.minecraft.network.protocol.Packet<?> packet = VirtualChannelManager.getClientboundProtocol().codec().decode(buf.duplicate());
++                    if (packet instanceof net.minecraft.network.protocol.game.ClientboundSystemChatPacket chat) {
++                        packetId.set(id);
++                        seen.set(chat);
++                    }
++                }
++                ctx.write(msg, promise);
++            }
++        });
++        sp.getBukkitEntity().sendMessage(net.kyori.adventure.text.Component.text("{\"canUseAxiom\":true}"));
++        assertTrue(packetId.get() >= 0, "system chat packet ID must be decoded");
++        assertNotNull(seen.get());
++        assertEquals("{\"canUseAxiom\":true}", seen.get().content().getString());
++        assertFalse(seen.get().overlay());
++        VirtualChannelManager.getInstance().removePlayer(uuid);
++    }
++
+     @Test
+     public void testPacketEventsStylePipelineInjection() {
          UUID uuid = UUID.randomUUID();
 diff --git a/proto/patchbukkit/bridge.proto b/proto/patchbukkit/bridge.proto
 index 20375f89ffa934bc3d7644eafead7b76649adf21..75fb1bba1be2e93a23b06acb54f1be580564586a 100644
@@ -3520,6 +4227,132 @@ index b81dc824b57a49cd62ef7aebf142d077f96d207e..ee4a7b9384272415c61e6b5b4bf62c30
      let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
      let mut code = String::with_capacity(128 * 1024);
  
+diff --git a/rust/src/commands/mod.rs b/rust/src/commands/mod.rs
+index caba95d006b2b48bf3b6e2b37349f6577ac9e682..5c8571ff4cb7d3ae180baf8b2629dd217c1f7585 100644
+--- a/rust/src/commands/mod.rs
++++ b/rust/src/commands/mod.rs
+@@ -76,31 +76,28 @@ pub fn register_java_wit_command(
+     permission: &str,
+     command_tx: mpsc::Sender<JvmCommand>,
+ ) {
+-    let handler_id = NEXT_COMMAND_ID.fetch_add(1, Ordering::Relaxed);
+-    if let Ok(mut reg) = COMMAND_REGISTRY.write() {
+-        reg.insert(
+-            handler_id,
+-            RegisteredCommand {
+-                cmd_name: primary_name.clone(),
+-                command_tx,
+-            },
+-        );
+-    }
+-
+     let mut names = Vec::with_capacity(1 + alias_names.len());
+     names.push(primary_name);
+     names.extend(alias_names.iter().cloned());
+ 
+-    let cmd = WitCommand::new(&names, description);
+-    cmd.execute_with_handler_id(handler_id);
+-
+-    let any_node =
+-        WitCommandNode::argument(ARG_ANY, &WitArgumentType::String(WitStringType::Greedy));
+-    any_node.suggest_with_handler_id(handler_id);
+-    any_node.execute_with_handler_id(handler_id);
+-    cmd.then(any_node);
+-
+-    context.register_command(cmd, permission);
++    // WIT does not pass the matched alias to callbacks. Separate handlers preserve the exact
++    // Bukkit/Paper label so /p and p can belong to different plugins.
++    for name in names {
++        let handler_id = NEXT_COMMAND_ID.fetch_add(1, Ordering::Relaxed);
++        if let Ok(mut reg) = COMMAND_REGISTRY.write() {
++            reg.insert(handler_id, RegisteredCommand {
++                cmd_name: name.clone(),
++                command_tx: command_tx.clone(),
++            });
++        }
++        let cmd = WitCommand::new(&[name], description);
++        cmd.execute_with_handler_id(handler_id);
++        let any_node = WitCommandNode::argument(ARG_ANY, &WitArgumentType::String(WitStringType::Greedy));
++        any_node.suggest_with_handler_id(handler_id);
++        any_node.execute_with_handler_id(handler_id);
++        cmd.then(any_node);
++        context.register_command(cmd, permission);
++    }
+ }
+ 
+ pub fn handle_wit_command(
+@@ -157,20 +154,26 @@ pub fn handle_wit_command(
+     Ok(1)
+ }
+ 
++fn final_token_range(start: u32, remaining: &str) -> (u32, u32) {
++    let token_start = remaining.rfind(' ').map_or(0, |index| index + 1);
++    let token_length = remaining.len().saturating_sub(token_start);
++    (start.saturating_add(u32::try_from(token_start).unwrap_or(u32::MAX)), u32::try_from(token_length).unwrap_or(u32::MAX))
++}
++
+ pub fn handle_wit_command_suggestion(
+     handler_id: u32,
+     sender: &WitCommandSender,
+     _server: &WitServer,
+     request: WitSuggestionRequest,
+ ) -> WitCommandSuggestions {
+-    let command_tx = {
++    let registered = {
+         let reg = COMMAND_REGISTRY
+             .read()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+-        reg.get(&handler_id).map(|entry| entry.command_tx.clone())
++        reg.get(&handler_id).map(|entry| (entry.cmd_name.clone(), entry.command_tx.clone()))
+     };
+ 
+-    let Some(command_tx) = command_tx else {
++    let Some((cmd_name, command_tx)) = registered else {
+         return WitCommandSuggestions {
+             start: request.start,
+             length: request.remaining.len() as u32,
+@@ -195,7 +198,15 @@ pub fn handle_wit_command_suggestion(
+     };
+ 
+     let command_sender = SimpleCommandSender::from_wit(sender);
+-    let full_command = request.input.clone();
++    // WIT's input may omit the command's literal slash, or contain a different alias. Rebuild
++    // from the exact registered spelling so Bukkit sees the same command as execution.
++    let remainder = request.remaining.as_str();
++    let full_command = if remainder.is_empty() {
++        format!("/{cmd_name} ")
++    } else {
++        format!("/{cmd_name} {remainder}")
++    };
++    let (start, length) = final_token_range(request.start, remainder);
+ 
+     let res = if let Some(direct_res) = crate::java::jvm::worker::get_tab_complete_direct(
+         command_sender.clone(),
+@@ -228,8 +239,22 @@ pub fn handle_wit_command_suggestion(
+         .collect();
+ 
+     WitCommandSuggestions {
+-        start: request.start,
+-        length: request.remaining.len() as u32,
++        start,
++        length,
+         values,
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::final_token_range;
++
++    #[test]
++    fn tab_completion_replaces_only_the_last_bukkit_token() {
++        assert_eq!(final_token_range(8, "foo"), (8, 3));
++        assert_eq!(final_token_range(8, "first second"), (14, 6));
++        assert_eq!(final_token_range(8, "first "), (14, 0));
++        assert_eq!(final_token_range(8, "first 😀"), (14, 4));
++        assert_eq!(final_token_range(u32::MAX, "a b"), (u32::MAX, 1));
++    }
++}
 diff --git a/rust/src/config/patchbukkit.rs b/rust/src/config/patchbukkit.rs
 index 8c1d98108a4f015e00e9dfecd0d2ca5dbfe27964..9541be6a73fe435cc81af7de5d23fd706723302d 100644
 --- a/rust/src/config/patchbukkit.rs
@@ -3716,6 +4549,81 @@ index 2ceb8c01874414e3caa435cda7800b17964d1fe0..be598be80c11560afbffa2b592442291
  
          if let Some(ref agent_jar) = patchbukkit_jar {
              builder = builder.option(format!("-javaagent:{}", agent_jar.to_string_lossy()));
+diff --git a/rust/src/java/native_callbacks/command.rs b/rust/src/java/native_callbacks/command.rs
+index d0a85d33cd65ddd760817cbf1a57cd3a856f3f8d..182611cdd2734cc689fdf49b5928d2a236b6cbeb 100644
+--- a/rust/src/java/native_callbacks/command.rs
++++ b/rust/src/java/native_callbacks/command.rs
+@@ -31,34 +31,19 @@ pub fn ffi_native_bridge_register_command_impl(request: RegisterCommandRequest)
+         aliases
+     );
+ 
+-    let cmd_clean = cmd_name.trim().trim_start_matches('/').trim().to_string();
+-    if cmd_clean.is_empty() || cmd_clean.contains(':') {
++    let Some(primary_name) = exact_command_name(&cmd_name) else {
+         return Some(());
+-    }
+-
+-    let primary_name = cmd_clean.clone();
+-
+-    let mut alias_names: Vec<String> = Vec::new();
+-    let slash_primary = format!("/{cmd_clean}");
+-    if !alias_names.contains(&slash_primary) {
+-        alias_names.push(slash_primary);
+-    }
+-
++    };
++    let mut alias_names = Vec::new();
+     for alias in aliases {
+-        let a_clean = alias.trim().trim_start_matches('/').trim().to_string();
+-        if !a_clean.is_empty() && !a_clean.contains(':') {
+-            if a_clean != primary_name && !alias_names.contains(&a_clean) {
+-                alias_names.push(a_clean.clone());
+-            }
+-            let a_slash = format!("/{a_clean}");
+-            if a_slash != primary_name && !alias_names.contains(&a_slash) {
+-                alias_names.push(a_slash);
+-            }
++        if let Some(alias) = exact_command_name(&alias)
++            && alias != primary_name && !alias_names.contains(&alias)
++        {
++            alias_names.push(alias);
+         }
+     }
+ 
+-    let clean_perm = cmd_name.trim_start_matches('/');
+-    let permission = format!("patchbukkit:command.{clean_perm}");
++    let permission = format!("patchbukkit:command.{}", primary_name.trim_start_matches('/'));
+ 
+     if let Err(e) = plugin_context.register_permission(&WitPermission {
+         node: permission.clone(),
+@@ -90,3 +75,27 @@ pub fn ffi_native_bridge_register_command_impl(request: RegisterCommandRequest)
+ 
+     Some(())
+ }
++
++fn exact_command_name(name: &str) -> Option<String> {
++    let name = name.trim().to_ascii_lowercase();
++    if name.is_empty() || name.chars().all(|ch| ch == '/') || name.contains(':') || name.chars().any(char::is_whitespace) {
++        None
++    } else {
++        Some(name)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::exact_command_name;
++
++    #[test]
++    fn java_command_spellings_are_preserved_without_synthetic_variants() {
++        assert_eq!(exact_command_name(" P "), Some("p".into()));
++        assert_eq!(exact_command_name(" /P "), Some("/p".into()));
++        assert_eq!(exact_command_name("//paste"), Some("//paste".into()));
++        assert_eq!(exact_command_name("plugin:paste"), None);
++        assert_eq!(exact_command_name("/"), None);
++        assert_eq!(exact_command_name("not a command"), None);
++    }
++}
 diff --git a/rust/src/java/native_callbacks/events.rs b/rust/src/java/native_callbacks/events.rs
 index d9e9f72e81ad95f732e9bf01c134f70e8020c2e2..0965c314168ee90aa5fcedf2bae242b023d13429 100644
 --- a/rust/src/java/native_callbacks/events.rs

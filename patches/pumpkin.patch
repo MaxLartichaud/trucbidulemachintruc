@@ -26,6 +26,410 @@ index 0000000000000000000000000000000000000000..0aa2b26c8885abba1b5ed35415ef403a
 +  "max_ticks": 120,
 +  "setup_ticks": 0
 +}
+diff --git a/crates/pumpkin-command/src/node/dispatcher.rs b/crates/pumpkin-command/src/node/dispatcher.rs
+index 6035e8e1a1af71e24c1b660bf91aae089f04a473..615dfad691d8e5c8e3704f00112eeaf01eb30db2 100644
+--- a/crates/pumpkin-command/src/node/dispatcher.rs
++++ b/crates/pumpkin-command/src/node/dispatcher.rs
+@@ -18,6 +18,7 @@ use pumpkin_util::text::TextComponent;
+ use pumpkin_util::text::click::ClickEvent;
+ use pumpkin_util::text::color::{Color, NamedColor};
+ use rustc_hash::{FxHashMap, FxHashSet};
++use std::borrow::Cow;
+ use std::collections::BTreeMap;
+ use std::sync::Arc;
+ 
+@@ -178,33 +179,18 @@ impl<S: CommandSource> CommandDispatcher<S> {
+     }
+ 
+     fn contains_command_name(commands: &FxHashSet<String>, name: &str) -> bool {
+-        let name = Self::normalize_command_name(name);
+-        if commands.contains(&name) {
+-            return true;
+-        }
+-
+-        let base_name = name.trim_start_matches('/');
+-        commands.contains(base_name)
+-            || commands.contains(&format!("/{base_name}"))
+-            || commands.contains(&format!("//{base_name}"))
++        commands.contains(&Self::normalize_command_name(name))
+     }
+ 
+     fn reactivate_plugin_command(&mut self, name: &str) {
+-        let name = Self::normalize_command_name(name);
+-        let base_name = name.trim_start_matches('/');
+-        self.inactive_plugin_commands.remove(&name);
+-        self.inactive_plugin_commands.remove(base_name);
+-        self.inactive_plugin_commands
+-            .remove(&format!("/{base_name}"));
+-        self.inactive_plugin_commands
+-            .remove(&format!("//{base_name}"));
++        self.inactive_plugin_commands.remove(&Self::normalize_command_name(name));
+     }
+ 
+     /// Returns `true` if a command (or alias) with the given name is registered
+     /// on the node-based tree.
+     #[must_use]
+     pub fn has_command(&self, name: &str) -> bool {
+-        self.tree.get(name).is_some()
++        self.tree.get(&Self::normalize_command_name(name)).is_some()
+     }
+ 
+     /// Collects the names of every root-level alias that redirects to the command
+@@ -259,6 +245,63 @@ impl<S: CommandSource> CommandDispatcher<S> {
+         input.split_whitespace().next().unwrap_or("")
+     }
+ 
++    fn wire_literal_name(literal: &str) -> &str {
++        if literal.starts_with("//") { &literal[1..] } else { literal }
++    }
++
++    fn root_prefix_exists(&self, prefix: &str) -> bool {
++        let prefix = Self::normalize_command_name(prefix);
++        self.tree.get_root_children().into_iter().any(|id| {
++            let literal = &self.tree[id].meta.literal_lowercase;
++            !self.is_disabled(literal)
++                && (!literal.starts_with("//") || !self.has_command(&literal[1..]))
++                && Self::wire_literal_name(literal).starts_with(&prefix)
++        })
++    }
++
++    fn normalize_wire_input<'a>(&self, input: &'a str, completion: bool) -> (Cow<'a, str>, isize) {
++        let token = Self::command_name(input);
++        if token.is_empty() {
++            return (Cow::Borrowed(input), 0);
++        }
++        if completion && token.starts_with('/') && !token.starts_with("//") {
++            if let Some(sliced) = input.strip_prefix('/') {
++                let bare = Self::command_name(sliced);
++                if !bare.is_empty() && self.has_command(bare) {
++                    return (Cow::Borrowed(sliced), 1);
++                }
++            }
++        }
++        if self.has_command(token) {
++            let lowercase = Self::normalize_command_name(token);
++            if token != lowercase {
++                return (Cow::Owned(input.replacen(token, &lowercase, 1)), 0);
++            }
++            return (Cow::Borrowed(input), 0);
++        }
++        if let Some(sliced) = input.strip_prefix('/') {
++            let sliced_token = Self::command_name(sliced);
++            if token.starts_with("//") {
++                if self.has_command(sliced_token) || (completion && !input.ends_with(char::is_whitespace)
++                    && input.split_whitespace().count() == 1 && self.root_prefix_exists(sliced_token)) {
++                    return (Cow::Borrowed(sliced), 1);
++                }
++            } else {
++                let double = format!("/{token}");
++                if self.has_command(&double) {
++                    return (Cow::Owned(format!("/{input}")), -1);
++                }
++                if completion && !input.ends_with(char::is_whitespace) && input.split_whitespace().count() == 1 && token != "/" {
++                    if self.root_prefix_exists(token) && !self.root_prefix_exists(sliced_token) {
++                        return (Cow::Borrowed(input), 0);
++                    }
++                }
++                return (Cow::Borrowed(sliced), 1);
++            }
++        }
++        (Cow::Borrowed(input), 0)
++    }
++
+     fn unknown_command_error(reader: &StringReader<'_>) -> CommandSyntaxError {
+         DISPATCHER_UNKNOWN_COMMAND.create(
+             reader,
+@@ -280,38 +323,6 @@ impl<S: CommandSource> CommandDispatcher<S> {
+         self.reactivate_plugin_command(&name);
+         let main_node_id = self.tree.add_child_to_root(node);
+ 
+-        // For double-slash or slash-prefixed commands (e.g. //set or /set),
+-        // automatically register the alternate slash variant as an alias.
+-        if let Some(stripped) = name.strip_prefix("//") {
+-            let single_slash = format!("/{stripped}");
+-            if self.tree.get(&single_slash).is_none() {
+-                let main_node = &self.tree[main_node_id];
+-                let description = main_node.meta.description.clone();
+-                let mut alias =
+-                    crate::argument_builder::CommandArgumentBuilder::new(single_slash, description)
+-                        .overwrite_requirements(main_node.owned.requirements.clone());
+-                if let Some(executor) = &main_node.owned.command {
+-                    alias = alias.executes_arc(executor.clone());
+-                }
+-                alias = alias.redirect(crate::node::Redirection::Local(main_node_id.into()));
+-                self.tree.add_child_to_root(alias.build());
+-            }
+-        } else if let Some(stripped) = name.strip_prefix('/') {
+-            let double_slash = format!("//{stripped}");
+-            if self.tree.get(&double_slash).is_none() {
+-                let main_node = &self.tree[main_node_id];
+-                let description = main_node.meta.description.clone();
+-                let mut alias =
+-                    crate::argument_builder::CommandArgumentBuilder::new(double_slash, description)
+-                        .overwrite_requirements(main_node.owned.requirements.clone());
+-                if let Some(executor) = &main_node.owned.command {
+-                    alias = alias.executes_arc(executor.clone());
+-                }
+-                alias = alias.redirect(crate::node::Redirection::Local(main_node_id.into()));
+-                self.tree.add_child_to_root(alias.build());
+-            }
+-        }
+-
+         main_node_id
+     }
+ 
+@@ -333,12 +344,21 @@ impl<S: CommandSource> CommandDispatcher<S> {
+ 
+         let main_node = &self.tree[main_node_id];
+         let description = &main_node.meta.description;
++        let primary_name = main_node.meta.literal.to_string();
++        let source = main_node.meta.source.clone();
+ 
+         let mut built_nodes = Vec::with_capacity(aliases.len());
+ 
+         for alias in aliases {
++            let alias_name = Self::normalize_command_name(alias.as_ref());
++            if alias_name == primary_name || (self.has_command(&alias_name) && self.primary_command_name(&alias_name) != primary_name) {
++                continue;
++            }
+             let mut alias =
+-                CommandArgumentBuilder::new(alias.as_ref().to_string(), description.clone());
++                CommandArgumentBuilder::new(alias_name, description.clone());
++            if let Some(source) = &source {
++                alias = alias.with_source(source.clone());
++            }
+ 
+             // We take a look at the original node's owned data.
+             let reference = &main_node.owned;
+@@ -347,7 +367,8 @@ impl<S: CommandSource> CommandDispatcher<S> {
+                 alias = alias.executes_arc(executor.clone());
+             }
+ 
+-            // And we redirect to the node.
++            // And we redirect to the node. Keep aliases distinct if a command already owns
++            // that spelling; Pumpkin's root merge otherwise overwrites its executor.
+             alias = alias.redirect(Redirection::Local(main_node_id.into()));
+ 
+             // Build the nodes.
+@@ -548,21 +569,9 @@ impl<S: CommandSource> CommandDispatcher<S> {
+     ///
+     /// If the input starts with one slash (`/`), it is removed
+     /// inside the call itself.
+-    pub fn handle_command<'a>(&'a self, source: &S, mut input: &'a str) {
+-        // If input starts with '/', but the command with that leading slash is NOT
+-        // registered, while the stripped command IS registered (or if it's an unknown command
+-        // starting with a single slash, e.g. from console input), strip one leading slash.
+-        // For double-slash commands like WorldEdit's `//set`, the client sends `/set`, which
+-        // matches a registered `/set` or `//set` command and preserves the slash.
+-        if let Some(sliced) = input.strip_prefix('/') {
+-            let first_token = input.split_whitespace().next().unwrap_or("");
+-            let sliced_token = sliced.split_whitespace().next().unwrap_or("");
+-            if !self.has_command(first_token)
+-                && (self.has_command(sliced_token) || !first_token.starts_with("//"))
+-            {
+-                input = sliced;
+-            }
+-        }
++    pub fn handle_command<'a>(&'a self, source: &S, input: &'a str) {
++        let (input, _) = self.normalize_wire_input(input, false);
++        let input = input.as_ref();
+ 
+         // A command that has been turned off in the configuration must behave as
+         // if it does not exist, so we report the usual "unknown command" error
+@@ -693,12 +702,13 @@ impl<S: CommandSource> CommandDispatcher<S> {
+                 }
+                 NodeIdClassification::Command(command_node_id) => {
+                     let node = &self.tree[command_node_id];
+-                    if node
+-                        .meta
+-                        .literal_lowercase
+-                        .starts_with(builder.remaining_lowercase())
++                    let literal = node.meta.literal_lowercase.as_str();
++                    let wire = Self::wire_literal_name(literal);
++                    if !self.is_disabled(literal)
++                        && (!literal.starts_with("//") || !self.has_command(&literal[1..]))
++                        && wire.starts_with(builder.remaining_lowercase())
+                     {
+-                        suggestions.push(builder.suggest(&*node.meta.literal).build());
++                        suggestions.push(builder.suggest(wire).build());
+                     }
+                 }
+                 NodeIdClassification::Argument(argument_node_id) => {
+@@ -736,13 +746,24 @@ impl<S: CommandSource> CommandDispatcher<S> {
+ 
+     #[must_use]
+     pub fn suggest_with_range(&self, input: &str, source: &S) -> Suggestions {
++        let (normalized, offset) = self.normalize_wire_input(input, true);
+         // Never suggest arguments for a command that has been turned off.
+-        if self.is_disabled(Self::command_name(input)) {
++        if self.is_disabled(Self::command_name(normalized.as_ref())) {
+             return Suggestions::empty();
+         }
+ 
+-        let parsed = self.parse_input(input, source);
+-        self.get_completion_suggestions_at_end(parsed)
++        let parsed = self.parse_input(normalized.as_ref(), source);
++        let mut suggestions = self.get_completion_suggestions_at_end(parsed);
++        if offset != 0 && !suggestions.is_empty() {
++            let shift = |index: usize| if offset < 0 { index.saturating_sub(offset.unsigned_abs()) } else { index.saturating_add(offset.unsigned_abs()) };
++            suggestions.range.start = shift(suggestions.range.start);
++            suggestions.range.end = shift(suggestions.range.end);
++            for suggestion in &mut suggestions.suggestions {
++                suggestion.range.start = shift(suggestion.range.start);
++                suggestion.range.end = shift(suggestion.range.end);
++            }
++        }
++        suggestions
+     }
+ 
+     /// Gets all the commands usable in this dispatcher, sorted.
+@@ -1066,6 +1087,94 @@ mod test {
+         assert_eq!(result, Ok(1));
+     }
+ 
++    #[test]
++    fn slash_commands_are_distinct_and_wire_fallbacks_are_exact() {
++        let mut dispatcher = CommandDispatcher::new();
++        let bare: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(1);
++        let slash: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(2);
++        let double: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(3);
++        dispatcher.register(CommandArgumentBuilder::new("p", "bare").executes(bare));
++        dispatcher.register(CommandArgumentBuilder::new("/p", "slash").executes(slash));
++        dispatcher.register(CommandArgumentBuilder::new("//p", "double").executes(double));
++        let source = DummySource::dummy();
++        assert_eq!(dispatcher.execute_input("p", &source), Ok(1));
++        assert_eq!(dispatcher.execute_input("/p", &source), Ok(2));
++        assert_eq!(dispatcher.execute_input("//p", &source), Ok(3));
++        assert_eq!(dispatcher.normalize_wire_input("/p", false).0, "/p");
++
++        let mut wire = CommandDispatcher::new();
++        wire.register(CommandArgumentBuilder::new("set", "bare").executes(bare));
++        wire.register(CommandArgumentBuilder::new("//set", "double").executes(double));
++        assert_eq!(wire.normalize_wire_input("/set", false).0, "//set");
++        assert_eq!(wire.execute_input(wire.normalize_wire_input("/set", false).0.as_ref(), &source), Ok(3));
++        assert_eq!(wire.execute_input("set", &source), Ok(1));
++        assert!(!wire.has_command("/set"));
++    }
++
++    #[test]
++    fn alias_collisions_and_root_owner_replacement_keep_callbacks_current() {
++        let mut dispatcher = CommandDispatcher::new();
++        let first: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(1);
++        let second: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(2);
++        let replacement: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(3);
++        dispatcher.register_with_aliases(
++            CommandArgumentBuilder::new("first", "first").with_source("old").executes(first),
++            &["shared", "firstalias"],
++        );
++        dispatcher.register(CommandArgumentBuilder::new("shared", "standalone").with_source("other").executes(second));
++        dispatcher.register_with_aliases(
++            CommandArgumentBuilder::new("first", "replacement").with_source("new").executes(replacement),
++            &["shared", "firstalias"],
++        );
++        let source = DummySource::dummy();
++        assert_eq!(dispatcher.execute_input("first", &source), Ok(3));
++        assert_eq!(dispatcher.execute_input("firstalias", &source), Ok(3));
++        assert_eq!(dispatcher.execute_input("shared", &source), Ok(2));
++        let root = dispatcher.tree.get("first").expect("first root");
++        assert_eq!(dispatcher.tree[root].meta.source.as_deref(), Some("new"));
++        assert_eq!(dispatcher.tree[root].meta.description.as_ref(), "replacement");
++    }
++
++    #[test]
++    fn slash_suggestions_use_wire_names_and_original_byte_ranges() {
++        let mut dispatcher = CommandDispatcher::new();
++        dispatcher.register(CommandArgumentBuilder::new("//set", "double").then(
++            LiteralArgumentBuilder::new("foo").executes(|_: &CommandContext| Ok(1)),
++        ));
++        let source = DummySource::dummy();
++        let root = dispatcher.suggest_with_range("/se", &source);
++        assert_eq!(root.range, crate::context::string_range::StringRange::between(0, 3));
++        assert_eq!(root.suggestions[0].text.cached_text(), "/set");
++        let args = dispatcher.suggest_with_range("/set f", &source);
++        assert_eq!(args.range, crate::context::string_range::StringRange::between(5, 6));
++        assert_eq!(args.suggestions[0].text.cached_text(), "foo");
++        assert_eq!(args.suggestions[0].apply("/set f"), "/set foo");
++        let double = dispatcher.suggest_with_range("//se", &source);
++        assert_eq!(double.range, crate::context::string_range::StringRange::between(1, 4));
++        assert_eq!(double.suggestions[0].text.cached_text(), "/set");
++        assert_eq!(double.suggestions[0].apply("//se"), "//set");
++        let bare = dispatcher.suggest_with_range("set f", &source);
++        assert!(bare.is_empty());
++
++        let mut collision = CommandDispatcher::new();
++        collision.register(CommandArgumentBuilder::new("set", "bare").then(
++            LiteralArgumentBuilder::new("bare").executes(|_: &CommandContext| Ok(1)),
++        ));
++        collision.register(CommandArgumentBuilder::new("/set", "slash").then(
++            LiteralArgumentBuilder::new("slash").executes(|_: &CommandContext| Ok(2)),
++        ));
++        let bare_root = collision.suggest_with_range("/se", &source);
++        assert_eq!(bare_root.range, crate::context::string_range::StringRange::between(1, 3));
++        assert_eq!(bare_root.suggestions[0].text.cached_text(), "set");
++        let slash_root = collision.suggest_with_range("//se", &source);
++        assert_eq!(slash_root.range, crate::context::string_range::StringRange::between(1, 4));
++        assert_eq!(slash_root.suggestions[0].text.cached_text(), "/set");
++        let bare_args = collision.suggest_with_range("/set b", &source);
++        assert_eq!(bare_args.suggestions[0].text.cached_text(), "bare");
++        let slash_args = collision.suggest_with_range("//set s", &source);
++        assert_eq!(slash_args.suggestions[0].text.cached_text(), "slash");
++    }
++
+     #[test]
+     fn disabled_command_cannot_be_executed_directly() {
+         // Guards the `/execute run <command>` bypass: a disabled command must be
+diff --git a/crates/pumpkin-command/src/node/tree.rs b/crates/pumpkin-command/src/node/tree.rs
+index 33633367a5dc84ef0aab8ec29e5ad16355a714ed..76fb3ba4c89717c2ca35e44bacd13637afebf77d 100644
+--- a/crates/pumpkin-command/src/node/tree.rs
++++ b/crates/pumpkin-command/src/node/tree.rs
+@@ -232,11 +232,44 @@ impl<S: CommandSource> Tree<S> {
+         if let Some(child) = child {
+             let node_command = self[node].command().clone();
+             let node_children: Vec<NodeId> = self[node].children_ref().values().copied().collect();
++            let node_redirect = self[node].redirect();
++            let node_requirements = self[node].requirements().clone();
++            let node_modifier = self[node].modifier().clone();
++            let node_forks = self[node].forks();
+ 
+             let child = *child;
+-            // Merge onto the child.
+-            if let Some(command) = node_command {
+-                self[child].set_command(Some(command));
++            // Merge onto the child. A root command registration may replace an earlier owner;
++            // keep its executor, redirect, requirements and metadata consistent with one another.
++            if parent == ROOT_NODE_ID {
++                if self[node].classification() == NodeClassification::Command
++                    && self[child].classification() == NodeClassification::Command
++                {
++                    let source = CommandNodeId(node.0);
++                    let target = CommandNodeId(child.0);
++                    let source_meta = self[source].meta.source.clone();
++                    let description = self[source].meta.description.clone();
++                    self[target].meta.source = source_meta;
++                    self[target].meta.description = description;
++                }
++                self[child].set_command(node_command);
++                self[child].set_redirect(node_redirect);
++                self[child].set_requirement(node_requirements);
++                self[child].set_modifier(node_modifier);
++                self[child].set_forks(node_forks);
++            } else {
++                if let Some(command) = node_command {
++                    self[child].set_command(Some(command));
++                }
++                if self[node].classification() == NodeClassification::Argument
++                    && self[child].classification() == NodeClassification::Argument
++                {
++                    let source = ArgumentNodeId(node.0);
++                    let target = ArgumentNodeId(child.0);
++                    let provider = self[source].meta.suggestion_provider.clone();
++                    if provider.is_some() {
++                        self[target].meta.suggestion_provider = provider;
++                    }
++                }
+             }
+             for grandchild in node_children {
+                 self.add_attached_child(child, grandchild);
 diff --git a/crates/pumpkin-core/src/block/blocks/bed.rs b/crates/pumpkin-core/src/block/blocks/bed.rs
 index 180f245acda15ace893d8fc49b3912d72c9a9a16..f4c20f345de22db09eb5d897792a0306a08ce068 100644
 --- a/crates/pumpkin-core/src/block/blocks/bed.rs
@@ -2063,6 +2467,84 @@ index 8f6b15a4afa237d0742ab5c5b9135e4c994bceb2..8f99b96082e5b638015e8dfb7bb18647
      #[test]
      fn trial_spawner_chunk_only_exposes_display_data_and_active_timer()
      -> Result<(), Box<dyn std::error::Error>> {
+diff --git a/crates/pumpkin-core/src/net/java/play/command_suggestion.rs b/crates/pumpkin-core/src/net/java/play/command_suggestion.rs
+index 2c2d13ee3e4ac3cd0762d6daa5ee0aa152b8965e..58cd1a0a5a1e1b6e414d69a37d55fa580ce61ad7 100644
+--- a/crates/pumpkin-core/src/net/java/play/command_suggestion.rs
++++ b/crates/pumpkin-core/src/net/java/play/command_suggestion.rs
+@@ -1,5 +1,22 @@
+ #[allow(clippy::wildcard_imports)]
+ use super::*;
++use crate::command::context::string_range::StringRange;
++
++fn java_suggestion_range(input: &str, range: StringRange, slash_root: bool) -> (i32, i32) {
++    let mut start = range.start.min(input.len());
++    let mut end = range.end.min(input.len());
++    while !input.is_char_boundary(start) { start -= 1; }
++    while !input.is_char_boundary(end) { end -= 1; }
++    if slash_root && start == 0 && input.starts_with('/') && !input.starts_with("//")
++        && !input.chars().any(char::is_whitespace) {
++        start = 1;
++    }
++    if end < start { end = start; }
++    (
++        input[..start].encode_utf16().count() as i32,
++        input[start..end].encode_utf16().count() as i32,
++    )
++}
+ 
+ impl JavaClient {
+     pub fn handle_command_suggestion(
+@@ -8,14 +25,13 @@ impl JavaClient {
+         packet: &SCommandSuggestion<'_>,
+         server: &Arc<Server>,
+     ) {
+-        let cmd = packet.command.strip_prefix('/').unwrap_or(packet.command);
+-        let offset = packet.command.len() - cmd.len();
+-
+         let suggestions = server
+             .command_dispatcher
+             .load()
+-            .suggest_with_range(cmd, &player.get_command_source(server));
++            .suggest_with_range(packet.command, &player.get_command_source(server));
+         let range = suggestions.range;
++        let slash_root = suggestions.suggestions.iter().any(|suggestion| suggestion.text.cached_text().starts_with('/'));
++        let (start, length) = java_suggestion_range(packet.command, range, slash_root);
+         let matches = suggestions
+             .suggestions
+             .into_iter()
+@@ -26,12 +42,29 @@ impl JavaClient {
+ 
+         let response = CCommandSuggestions::new(
+             packet.id,
+-            // Command blocks can omit the slash. Client ranges count UTF-16 units.
+-            ((cmd[..range.start].encode_utf16().count() + offset) as i32).into(),
+-            (cmd[range.start..range.end].encode_utf16().count() as i32).into(),
++            // The command dispatcher returns byte ranges in the original wire input; Java clients
++            // count UTF-16 code units, including the transport slash when present.
++            start.into(),
++            length.into(),
+             matches,
+         );
+ 
+         player.try_send_client_packet(&response);
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn suggestion_ranges_preserve_transport_slashes_and_utf16() {
++        assert_eq!(java_suggestion_range("/help", StringRange::between(1, 5), false), (1, 4));
++        assert_eq!(java_suggestion_range("help", StringRange::between(0, 4), false), (0, 4));
++        assert_eq!(java_suggestion_range("/se", StringRange::between(0, 3), true), (1, 2));
++        assert_eq!(java_suggestion_range("//se", StringRange::between(1, 4), true), (1, 3));
++        assert_eq!(java_suggestion_range("/cmd 😀 é", StringRange::between(10, 12), false), (8, 1));
++        assert_eq!(java_suggestion_range("/cmd 😀 é", StringRange::between(7, 12), false), (5, 4));
++        assert_eq!(java_suggestion_range("/cmd a", StringRange::between(6, 99), false), (6, 0));
++    }
++}
 diff --git a/crates/pumpkin-core/src/net/java/play/confirm_teleport.rs b/crates/pumpkin-core/src/net/java/play/confirm_teleport.rs
 index 26195794143f1b58fdca29c949a3ca914391c991..daf4ba2686b9e306cd2cf69bee06ae9a81ebde57 100644
 --- a/crates/pumpkin-core/src/net/java/play/confirm_teleport.rs
@@ -5218,6 +5700,86 @@ index 7536e57575a78a30f5836a3d0ff57af5b9b07f6d..f0bcfca060f08ce5f6932c8750b0b0e4
 +    #[test]
 +    fn world_name_round_trips_through_player_spawn_data() {
 +        arena_round_trip(JavaMinecraftVersion::V_26_4);
++    }
++}
+diff --git a/crates/pumpkin-wasm-host/src/commands/executor.rs b/crates/pumpkin-wasm-host/src/commands/executor.rs
+index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..ff82d3928a2a97f36c2d91c28446e76005815460 100644
+--- a/crates/pumpkin-wasm-host/src/commands/executor.rs
++++ b/crates/pumpkin-wasm-host/src/commands/executor.rs
+@@ -9,15 +9,26 @@ use crate::pumpkin::plugin::command::{CommandError as CommandErrorWit, Suggestio
+ use crate::{args::build_consumed_args_from_context, plugin::WasmPlugin, state::PluginHostState};
+ use pumpkin_core::{
+     command::{
+-        context::command_context::CommandContext,
++        context::{command_context::CommandContext, string_range::StringRange},
+         errors::error_types::DISPATCHER_PARSE_EXCEPTION,
+         node::CommandExecutorResult,
+-        suggestion::suggestions::{Suggestions, SuggestionsBuilder},
++        suggestion::{Suggestion, suggestions::{Suggestions, SuggestionsBuilder}},
+     },
+     server::Server,
+ };
+ use pumpkin_plugin_host::command::{CommandCallbacks, ConsumedArgs};
+ 
++fn suggestion_range(input: &str, fallback_start: usize, start: u32, length: u32) -> StringRange {
++    let range = usize::try_from(start).ok().zip(usize::try_from(length).ok())
++        .and_then(|(start, length)| start.checked_add(length).map(|end| StringRange::between(start, end)))
++        .filter(|range| range.end <= input.len() && input.is_char_boundary(range.start) && input.is_char_boundary(range.end));
++    range.unwrap_or_else(|| {
++        let mut start = fallback_start.min(input.len());
++        while !input.is_char_boundary(start) { start -= 1; }
++        StringRange::between(start, input.len())
++    })
++}
++
+ fn map_command_result(
+     state: &mut PluginHostState,
+     result: Result<i32, CommandErrorWit>,
+@@ -165,20 +176,15 @@ impl CommandCallbacks for WasmPlugin {
+                                 .await;
+                             guest.with(|mut store| {
+                                 response.map(|response| {
+-                                    let mut builder = builder;
++                                    let range = suggestion_range(&builder.input, builder.start, response.start, response.length);
++                                    let mut values = Vec::with_capacity(response.values.len());
+                                     for suggestion in response.values {
+-                                        if let Some(tooltip) = suggestion.tooltip {
+-                                            let text = store
+-                                                .data_mut()
+-                                                .take(tooltip)
+-                                                .expect("Invalid text component");
+-                                            builder = builder
+-                                                .suggest_with_tooltip(suggestion.value, text);
+-                                        } else {
+-                                            builder = builder.suggest(suggestion.value);
++                                        let tooltip = suggestion.tooltip.map(|tooltip| store.data_mut().take(tooltip).expect("Invalid text component"));
++                                        if builder.input.get(range.start..range.end) != Some(suggestion.value.as_str()) {
++                                            values.push(Suggestion::new(range, suggestion.value, tooltip));
+                                         }
+                                     }
+-                                    builder.build()
++                                    Suggestions::create(&builder.input, values)
+                                 })
+                             })
+                         })
+@@ -195,3 +201,19 @@ impl CommandCallbacks for WasmPlugin {
+         })
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn plugin_suggestion_ranges_are_validated_against_utf8() {
++        let input = "cmd 😀 fin";
++        assert_eq!(suggestion_range(input, 4, 9, 3), StringRange::between(9, 12));
++        assert_eq!(suggestion_range(input, 4, 4, 4), StringRange::between(4, 8));
++        assert_eq!(suggestion_range(input, 4, 5, 3), StringRange::between(4, 12));
++        assert_eq!(suggestion_range(input, 4, u32::MAX, 2), StringRange::between(4, 12));
++        assert_eq!(suggestion_range(input, 6, u32::MAX, 0), StringRange::between(4, 12));
++        assert_eq!(suggestion_range(input, 4, 12, 0), StringRange::between(12, 12));
 +    }
 +}
 diff --git a/crates/pumpkin-wasm-host/src/item_stack.rs b/crates/pumpkin-wasm-host/src/item_stack.rs

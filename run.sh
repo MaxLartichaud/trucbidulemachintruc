@@ -14,7 +14,7 @@ Usage: ./run.sh [setup|build|test|run] [--release] [-- <Pumpkin arguments>]
 
   setup   Fetch the pinned upstream sources and apply the local integration patches.
   build   Build PatchBukkit's Java JAR/native library and Pumpkin.
-  test    Run the Java tests, PatchBukkit Rust unit tests, and Pumpkin generation tests.
+  test    Run Java, PatchBukkit Rust, Pumpkin command/generation tests, and WIT validation.
   run     Build, install PatchBukkit into ./run/plugins, and start Pumpkin (default).
 
 Java 25 and stable Rust (including cargo) are required. The first build downloads
@@ -124,6 +124,8 @@ test_sources() {
     setup
     (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar :patchbukkit:test)
     (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo test --locked --lib "${cargo_args[@]}")
+    (cd "$ROOT/pumpkin" && cargo test --locked -p pumpkin-command "${cargo_args[@]}")
+    (cd "$ROOT/pumpkin" && cargo test --locked --lib -p pumpkin-core -p pumpkin-wasm-host suggestion_ranges "${cargo_args[@]}")
     (cd "$ROOT/pumpkin" && cargo test --locked -p pumpkin-world generation::proto_chunk_test::generated_block_entities_follow_block_state_changes "${cargo_args[@]}")
     (cd "$ROOT/pumpkin" && cargo run --locked -p pumpkin-codegen "${cargo_args[@]}" -- api check)
 }
