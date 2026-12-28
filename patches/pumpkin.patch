@@ -27,7 +27,7 @@ index 0000000000000000000000000000000000000000..0aa2b26c8885abba1b5ed35415ef403a
 +  "setup_ticks": 0
 +}
 diff --git a/crates/pumpkin-command/src/node/dispatcher.rs b/crates/pumpkin-command/src/node/dispatcher.rs
-index 6035e8e1a1af71e24c1b660bf91aae089f04a473..615dfad691d8e5c8e3704f00112eeaf01eb30db2 100644
+index 6035e8e1a1af71e24c1b660bf91aae089f04a473..50312e3d375606b514b68895b35bf8e158c5b169 100644
 --- a/crates/pumpkin-command/src/node/dispatcher.rs
 +++ b/crates/pumpkin-command/src/node/dispatcher.rs
 @@ -18,6 +18,7 @@ use pumpkin_util::text::TextComponent;
@@ -378,6 +378,33 @@ index 6035e8e1a1af71e24c1b660bf91aae089f04a473..615dfad691d8e5c8e3704f00112eeaf0
      #[test]
      fn disabled_command_cannot_be_executed_directly() {
          // Guards the `/execute run <command>` bypass: a disabled command must be
+@@ -1282,11 +1391,11 @@ mod test {
+ 
+         let denied_commands = dispatcher.get_all_permitted_commands(&PermissionSource(false));
+         let allowed_commands = dispatcher.get_all_permitted_commands(&PermissionSource(true));
++        assert!(!dispatcher.has_command("/slash"));
+         for (name, input) in [
+             ("primary", "primary 1"),
+             ("alias", "alias 1"),
+             ("//slash", "//slash 1"),
+-            ("/slash", "/slash 1"),
+         ] {
+             assert!(!denied_commands.contains_key(name));
+             assert!(allowed_commands.contains_key(name));
+@@ -1352,9 +1461,10 @@ mod test {
+         );
+ 
+         let source = DummySource::dummy();
+-        // Direct execution with //set
++        // Direct execution is exact; the Java wire spelling is normalized separately.
+         assert_eq!(dispatcher.execute_input("//set", &source), Ok(42));
+-        // Execution via /set alias (as sent by Java client for //set)
+-        assert_eq!(dispatcher.execute_input("/set", &source), Ok(42));
++        assert!(dispatcher.execute_input("/set", &source).is_err());
++        let (wire, _) = dispatcher.normalize_wire_input("/set", false);
++        assert_eq!(dispatcher.execute_input(wire.as_ref(), &source), Ok(42));
+     }
+ }
 diff --git a/crates/pumpkin-command/src/node/tree.rs b/crates/pumpkin-command/src/node/tree.rs
 index 33633367a5dc84ef0aab8ec29e5ad16355a714ed..76fb3ba4c89717c2ca35e44bacd13637afebf77d 100644
 --- a/crates/pumpkin-command/src/node/tree.rs
