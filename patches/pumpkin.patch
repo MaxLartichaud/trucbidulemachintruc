@@ -3662,7 +3662,7 @@ index 1aae246a9ba99e9ae079095f4ff12e0043d4f66f..4584e70e4f5da5ed29a0098d8a9d793a
  #[rustfmt::skip]
  #[path = "generated/structures.rs"]
 diff --git a/crates/pumpkin-plugin-api/src/generated/sdk.rs b/crates/pumpkin-plugin-api/src/generated/sdk.rs
-index 3329c3d8fbe78f44d9ffe5dc8f716b19124fb77a..4cf97a96bcaf4e1abb0c8f7d34c37908ef939b75 100644
+index 3329c3d8fbe78f44d9ffe5dc8f716b19124fb77a..e2c8c69841a196f396dcc3e4a37dbe3591eed7d4 100644
 --- a/crates/pumpkin-plugin-api/src/generated/sdk.rs
 +++ b/crates/pumpkin-plugin-api/src/generated/sdk.rs
 @@ -173,12 +173,13 @@ macro_rules! sdk_exports {
@@ -3680,8 +3680,8 @@ index 3329c3d8fbe78f44d9ffe5dc8f716b19124fb77a..4cf97a96bcaf4e1abb0c8f7d34c37908
 +        EquipmentSlot, BuiltinAiGoal, PathNodeType, DyeColor, VillagerProfession,
 +        SheepData, WolfData, CatData, VillagerData, CreeperData, SlimeData, EndermanData,
 +        IronGolemData, FoxData, AgeableData, ZombieData, ShulkerData, MobData, Entity,
-+        RayTraceEntityResult, World, ChunkBuffer, Chunk, WorldBorder, LivingEntity,
-+        Mob };
++        RayTraceEntityResult, World, ChunkBuffer, Chunk, WorldBorder, LivingEntity, Mob
++        };
      };
      (world) => {
          sdk_exports!(types world); pub use $crate::host::world:: { resolve_block_state,
