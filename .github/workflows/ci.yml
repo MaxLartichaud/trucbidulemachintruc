@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
@@ -27,14 +27,44 @@ jobs:
             pumpkin
             patchbukkit/rust
       - name: Build Pumpkin and PatchBukkit
-        run: ./run.sh build
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! ./run.sh build 2>&1 | tee build.log; then
+            python3 - <<'PY'
+          from pathlib import Path
+          message = '\n'.join(Path('build.log').read_text(errors='replace').splitlines()[-35:])
+          print('::error title=Build failure::' + message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PY
+            exit 1
+          fi
       - name: Run tests and validate the Pumpkin WIT API
-        run: ./run.sh test
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! ./run.sh test 2>&1 | tee test.log; then
+            python3 - <<'PY'
+          from pathlib import Path
+          message = '\n'.join(Path('test.log').read_text(errors='replace').splitlines()[-35:])
+          print('::error title=Test failure::' + message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PY
+            exit 1
+          fi
       - name: Upload PatchBukkit artifacts
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: patchbukkit-linux
           path: |
             patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar
             patchbukkit/rust/target/debug/libpatchbukkit.so
-          if-no-files-found: error
+          if-no-files-found: warn
+      - name: Upload diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics
+          path: |
+            build.log
+            test.log
+          if-no-files-found: ignore
