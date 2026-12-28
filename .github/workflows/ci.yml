@@ -30,10 +30,19 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! ./run.sh build 2>&1 | tee build.log; then
+          if ! ./run.sh build 2>&1 | tee build.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
             python3 - <<'PY'
           from pathlib import Path
-          message = '\n'.join(Path('build.log').read_text(errors='replace').splitlines()[-35:])
+          lines = Path('build.log').read_text(errors='replace').splitlines()
+          selected = [i for i, line in enumerate(lines) if 'error:' in line or 'error[' in line]
+          if selected:
+              keep = set(range(max(0, len(lines) - 8), len(lines)))
+              for i in selected[-15:]:
+                  keep.update(range(max(0, i - 1), min(len(lines), i + 5)))
+              lines = [line for i, line in enumerate(lines) if i in keep]
+          else:
+              lines = lines[-35:]
+          message = '\n'.join(lines)[-12000:]
           print('::error title=Build failure::' + message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PY
             exit 1
@@ -42,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! ./run.sh test 2>&1 | tee test.log; then
+          if ! ./run.sh test 2>&1 | tee test.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
             python3 - <<'PY'
           from pathlib import Path
           message = '\n'.join(Path('test.log').read_text(errors='replace').splitlines()[-35:])

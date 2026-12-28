@@ -78,6 +78,32 @@ index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..97f8e575a03a40a3809aacb32ef577ca
      isZip64 = true
      duplicatesStrategy = DuplicatesStrategy.EXCLUDE
      manifest {
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
+index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..c1f5b3757856959d9b94535576839e1779ab2229 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
+@@ -386,8 +386,8 @@ public final class CommandBridge {
+         }
+ 
+         try {
+-            if (server.getCommands() != null && server.getCommands().getDispatcher() != null) {
+-                var nmsDispatcher = server.getCommands().getDispatcher();
++            if (server.getCommands() != null && server.getCommands().upstreamDispatcher != null) {
++                var nmsDispatcher = server.getCommands().upstreamDispatcher;
+                 if (nmsDispatcher.getRoot() != null) {
+                     for (var child : nmsDispatcher.getRoot().getChildren()) {
+                         if (child instanceof LiteralCommandNode<?> lit) {
+@@ -583,8 +583,8 @@ public final class CommandBridge {
+                     String raw = fullCommand.startsWith("/") ? fullCommand.substring(1) : fullCommand;
+                     var nmsCommands = HeadlessPaperServer.get().getCommands();
+                     var nmsSource = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
+-                    var parseResults = nmsCommands.getDispatcher().parse(raw, nmsSource);
+-                    var suggestions = nmsCommands.getDispatcher()
++                    var parseResults = nmsCommands.upstreamDispatcher.parse(raw, nmsSource);
++                    var suggestions = nmsCommands.upstreamDispatcher
+                         .getCompletionSuggestions(parseResults)
+                         .get(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+                     if (suggestions != null && !suggestions.isEmpty()) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..beb3f96357a0830c53ece8d344fb56cb4a242272
@@ -778,7 +804,7 @@ index 0000000000000000000000000000000000000000..beb3f96357a0830c53ece8d344fb56cb
 +    }
 +}
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
-index 51f7b4f1afcf91abafebf276db88fa342a722dc0..0f3d1faa7e2ad6b1e7ad767bf915667d47a6a0ed 100644
+index 51f7b4f1afcf91abafebf276db88fa342a722dc0..26aa5d4eae2e0b28306ecd01ab38e8e8e43d0b60 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
 @@ -302,6 +302,9 @@ public final class HeadlessPaperServer {
@@ -799,6 +825,23 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..0f3d1faa7e2ad6b1e7ad767bf915667d
          sanitizeRuntimeEnvironment();
          root = root.toAbsolutePath();
          pluginsDir = pluginsDir.toAbsolutePath();
+@@ -331,6 +335,7 @@ public final class HeadlessPaperServer {
+         org.bukkit.craftbukkit.Main.useConsole = false;
+         org.bukkit.craftbukkit.Main.useJline = false;
+         SharedConstants.tryDetectVersion();
++        io.papermc.paper.configuration.PaperConfigurationsInitializer.load(options);
+         PluginInitializerManager.load(options);
+         Bootstrap.bootStrap();
+         Bootstrap.validate();
+@@ -341,7 +346,7 @@ public final class HeadlessPaperServer {
+ 
+         File universe = (File) options.valueOf("world-dir");
+         Services services = Services.create(
+-            PaperServicesDiscoveryService.create(Proxy.NO_PROXY),
++            PaperServicesDiscoveryService.create(Proxy.NO_PROXY, SharedConstants.getCurrentVersion().id()),
+             universe,
+             root.resolve("usercache.json").toFile(),
+             options
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/JdbcBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/JdbcBridge.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..92cce796f0164e6d31d48693396b2eac081d6efe
@@ -891,10 +934,33 @@ index 0000000000000000000000000000000000000000..92cce796f0164e6d31d48693396b2eac
 +    }
 +}
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
-index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..20416dffb44ab3f9da9730af60aa4912d0316d1d 100644
+index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735fcfcf1a4d 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
-@@ -74,7 +74,7 @@ public final class PumpkinDedicatedServer {
+@@ -31,7 +31,6 @@ import net.minecraft.world.level.storage.LevelData;
+ import net.minecraft.world.level.storage.LevelDataAndDimensions;
+ import net.minecraft.world.level.storage.PlayerDataStorage;
+ import org.bukkit.World;
+-import org.spigotmc.SpigotConfig;
+ import patchbukkit.bridge.NativeBridgeFfi;
+ import patchbukkit.common.EmptyRequest;
+ import patchbukkit.world.GetWorldInfoRequest;
+@@ -59,9 +58,12 @@ public final class PumpkinDedicatedServer {
+         server.setUsesAuthentication(settings.getProperties().onlineMode);
+         server.setPreventProxyConnections(settings.getProperties().preventProxyConnections);
+ 
++        server.paperConfigurations.initializeGlobalConfiguration(server);
++        server.paperConfigurations.initializeWorldDefaultsConfiguration(server.registryAccess());
++
+         io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.setDispatcher(
+-            server.getCommands(),
+-            net.minecraft.commands.Commands.createValidationContext(server.registryAccess())
++            server.getCommands().upstreamDispatcher,
++            net.minecraft.commands.CommandBuildContext.simple(server.getWorldData().enabledFeatures())
+         );
+         io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.setValid();
+ 
+@@ -74,7 +76,7 @@ public final class PumpkinDedicatedServer {
          try {
              Field field = org.bukkit.craftbukkit.CraftServer.class.getDeclaredField("bukkitVersion");
              field.setAccessible(true);
@@ -903,7 +969,18 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..20416dffb44ab3f9da9730af60aa4912
              server.server.minimumAPI = org.bukkit.craftbukkit.util.ApiVersion.FLATTENING;
          } catch (Throwable ignored) {
          }
-@@ -169,7 +169,11 @@ public final class PumpkinDedicatedServer {
+@@ -96,10 +98,6 @@ public final class PumpkinDedicatedServer {
+             } catch (Throwable ignored) {}
+         }
+ 
+-        SpigotConfig.init((java.io.File) server.options.valueOf("spigot-settings"));
+-        server.paperConfigurations.initializeGlobalConfiguration(server.registryAccess());
+-        server.paperConfigurations.initializeWorldDefaultsConfiguration(server.registryAccess());
+-
+         // Initialize ServerConnectionListener with a dummy bound channel so packet libraries
+         // (such as PacketEvents / ProtocolLib) see isServerBound() == true and inject their
+         // ServerChannelHandler into the server channel pipeline.
+@@ -169,7 +167,11 @@ public final class PumpkinDedicatedServer {
          );
          ServerLevel createdLevel = server.getLevel(dimKey);
          if (createdLevel != null && createdLevel.getWorld() != null) {
@@ -916,7 +993,7 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..20416dffb44ab3f9da9730af60aa4912
              new org.bukkit.event.world.WorldLoadEvent(createdLevel.getWorld()).callEvent();
          }
      }
-@@ -220,11 +224,13 @@ public final class PumpkinDedicatedServer {
+@@ -220,11 +222,13 @@ public final class PumpkinDedicatedServer {
              }
          }
  
@@ -932,7 +1009,7 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..20416dffb44ab3f9da9730af60aa4912
                  overworld.uuid,
                  World.Environment.NORMAL,
                  LevelStem.OVERWORLD,
-@@ -266,7 +272,7 @@ public final class PumpkinDedicatedServer {
+@@ -266,7 +270,7 @@ public final class PumpkinDedicatedServer {
                  dimType = overworldType;
              }
  
@@ -941,7 +1018,7 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..20416dffb44ab3f9da9730af60aa4912
              createPumpkinLevel(
                  server,
                  name,
-@@ -291,6 +297,20 @@ public final class PumpkinDedicatedServer {
+@@ -291,6 +295,20 @@ public final class PumpkinDedicatedServer {
          }
      }
  
@@ -1215,7 +1292,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514
              ByteArrayOutputStream baos = new ByteArrayOutputStream();
              try (DataOutputStream dos = new DataOutputStream(baos)) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
-index 38ca541c0f6eef25cac33fd2650206455a184bd9..34a483030d7f451cdf292805b96892b6564629a8 100644
+index 38ca541c0f6eef25cac33fd2650206455a184bd9..414d1c4e1dcf7eb86042f30629c9f48a397e6e54 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
 @@ -1212,8 +1212,9 @@ public class PatchBukkitEventFactory {
@@ -1250,6 +1327,15 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..34a483030d7f451cdf292805b96892b6
              }
              case PLAYER_VELOCITY -> {
                  var ev = event.getPlayerVelocity();
+@@ -3024,7 +3027,7 @@ public class PatchBukkitEventFactory {
+             int protocolVersion,
+             org.bukkit.util.CachedServerIcon favicon
+         ) {
+-            super(client, motd, numPlayers, maxPlayers, version, protocolVersion, favicon);
++            super(client, motd, numPlayers, maxPlayers, version, protocolVersion, favicon, null);
+         }
+ 
+         @Override
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java
 index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..b4fdaa56ddc2817fc9741538e4a26a5b1c73c54e 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java
