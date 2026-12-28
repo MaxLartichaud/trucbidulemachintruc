@@ -3607,7 +3607,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..81bc251bf23d6aa402e1d05dc764b187
  /// Whether `PacketReceivedEvent` and `PacketSentEvent` have been registered with Pumpkin.
 diff --git a/rust/src/java/native_callbacks/generator.rs b/rust/src/java/native_callbacks/generator.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c6b233c7af33815c3657a7f715f3c6f0266ba91a
+index 0000000000000000000000000000000000000000..0caa81ad6792349e2130178244edef3f28c0794d
 --- /dev/null
 +++ b/rust/src/java/native_callbacks/generator.rs
 @@ -0,0 +1,187 @@
@@ -3646,10 +3646,10 @@ index 0000000000000000000000000000000000000000..c6b233c7af33815c3657a7f715f3c6f0
 +        vanilla_structures: true,
 +    };
 +    let mut vanilla_before = OverlayPhases::empty();
-+    if request.vanilla_noise { vanilla_before |= OverlayPhases::NOISE; }
-+    if request.vanilla_surface { vanilla_before |= OverlayPhases::SURFACE; }
-+    if request.vanilla_caves { vanilla_before |= OverlayPhases::CARVERS; }
-+    if request.vanilla_decorations { vanilla_before |= OverlayPhases::FEATURES; }
++    if request.vanilla_noise { vanilla_before = vanilla_before | OverlayPhases::NOISE; }
++    if request.vanilla_surface { vanilla_before = vanilla_before | OverlayPhases::SURFACE; }
++    if request.vanilla_caves { vanilla_before = vanilla_before | OverlayPhases::CARVERS; }
++    if request.vanilla_decorations { vanilla_before = vanilla_before | OverlayPhases::FEATURES; }
 +    if request.has_generator || request.has_populators {
 +        world.set_chunk_generator_with_dynamic_phases(id, phases, vanilla_before);
 +    } else {
@@ -3845,7 +3845,7 @@ index 80179ca6264a27007375e0fd83422c98bf54651e..fd13fb5b096ea3fea8edf4d865130ad1
  }
  
 diff --git a/rust/src/java/native_callbacks/world.rs b/rust/src/java/native_callbacks/world.rs
-index 19340a3d3eb470ea3dcc038f645a46459892f6fe..eaf5981b907cb941da55f890803c6f01fbda04d1 100644
+index 19340a3d3eb470ea3dcc038f645a46459892f6fe..945ec19106b908786ee0a18a9119eca08b4d4623 100644
 --- a/rust/src/java/native_callbacks/world.rs
 +++ b/rust/src/java/native_callbacks/world.rs
 @@ -9,7 +9,9 @@ use crate::{
@@ -3901,7 +3901,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..eaf5981b907cb941da55f890803c6f01
 +    let world = find_world(request.world_uuid.as_ref())?;
 +    let chunk = world.get_chunk(request.chunk_x, request.chunk_z).unwrap_or_else(|| world.get_chunk_at_async(request.chunk_x, request.chunk_z));
 +    let data = request.data?;
-+    chunk.set_section_data(request.section_index, WitChunkSectionData { block_states: data.block_states, biomes: data.biomes, light: data.light }, request.notify);
++    chunk.set_section_data(request.section_index, &WitChunkSectionData { block_states: data.block_states, biomes: data.biomes, light: data.light }, request.notify);
 +    Some(())
 +}
 +
