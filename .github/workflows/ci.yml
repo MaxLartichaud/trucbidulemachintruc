@@ -72,6 +72,23 @@ jobs:
           message = '\n\n'.join(details) + '\n\n' + '\n'.join(lines[-12:]) if details else '\n'.join(lines[-35:])
           print('::error title=Test failure::' + message[-12000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PY
+            if grep -q 'is stale' test.log; then
+              python3 - <<'PY'
+          import base64, difflib, gzip, subprocess
+          from pathlib import Path
+          paths = sorted(set(Path('pumpkin/crates/pumpkin-plugin-api/src/generated').glob('*.rs')) | set(Path('pumpkin/crates/pumpkin-plugin-wit/v0.2').glob('*.wit')) | {Path('pumpkin/crates/pumpkin-plugin-api/wit/plugin.wit'), Path('pumpkin/tools/pumpkin-api-compiler/contracts/v0_2/abi.lock')})
+          before = {path: path.read_text() for path in paths if path.exists()}
+          result = subprocess.run(['cargo', 'run', '--locked', '-p', 'pumpkin-codegen', '--', 'event-wit-sync'], cwd='pumpkin', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          if result.returncode:
+              message = result.stdout[-10000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::warning title=Pumpkin API generation failed::' + message)
+          else:
+              delta = ''.join(''.join(difflib.unified_diff(before.get(path, '').splitlines(keepends=True), path.read_text().splitlines(keepends=True), fromfile='a/' + str(path), tofile='b/' + str(path))) for path in paths if path.exists())
+              if delta:
+                  payload = base64.b64encode(gzip.compress(delta.encode(), mtime=0)).decode()
+                  print('::notice title=Pumpkin API generation delta (gzip/base64)::' + payload)
+          PY
+            fi
             exit 1
           fi
       - name: Report generated PatchBukkit lockfile changes

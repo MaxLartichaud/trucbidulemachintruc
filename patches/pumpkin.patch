@@ -3661,6 +3661,30 @@ index 1aae246a9ba99e9ae079095f4ff12e0043d4f66f..4584e70e4f5da5ed29a0098d8a9d793a
  #[cfg(feature = "structures")]
  #[rustfmt::skip]
  #[path = "generated/structures.rs"]
+diff --git a/crates/pumpkin-plugin-api/src/generated/sdk.rs b/crates/pumpkin-plugin-api/src/generated/sdk.rs
+index 3329c3d8fbe78f44d9ffe5dc8f716b19124fb77a..4cf97a96bcaf4e1abb0c8f7d34c37908ef939b75 100644
+--- a/crates/pumpkin-plugin-api/src/generated/sdk.rs
++++ b/crates/pumpkin-plugin-api/src/generated/sdk.rs
+@@ -173,12 +173,13 @@ macro_rules! sdk_exports {
+         pub use $crate::host::world:: { ExplosionInteraction, WorldDifficulty,
+         HeightmapType, WorldSpawnLocation, BlockDirection, RaycastResult,
+         RayTraceBlockResult, PistonBehavior, BlockFlags, Flammable, BoundingBox,
+-        NoteblockInstrument, BlockState, Block, BlockStateId, BlockStateInfo, PhaseMode,
+-        OverlayPhases, GeneratorPhases, GenerationPhase, EquipmentSlot, BuiltinAiGoal,
+-        PathNodeType, DyeColor, VillagerProfession, SheepData, WolfData, CatData,
+-        VillagerData, CreeperData, SlimeData, EndermanData, IronGolemData, FoxData,
+-        AgeableData, ZombieData, ShulkerData, MobData, Entity, RayTraceEntityResult,
+-        World, ChunkBuffer, Chunk, WorldBorder, LivingEntity, Mob };
++        NoteblockInstrument, BlockState, Block, BlockStateId, BlockStateInfo,
++        ChunkSectionData, PhaseMode, OverlayPhases, GeneratorPhases, GenerationPhase,
++        EquipmentSlot, BuiltinAiGoal, PathNodeType, DyeColor, VillagerProfession,
++        SheepData, WolfData, CatData, VillagerData, CreeperData, SlimeData, EndermanData,
++        IronGolemData, FoxData, AgeableData, ZombieData, ShulkerData, MobData, Entity,
++        RayTraceEntityResult, World, ChunkBuffer, Chunk, WorldBorder, LivingEntity,
++        Mob };
+     };
+     (world) => {
+         sdk_exports!(types world); pub use $crate::host::world:: { resolve_block_state,
 diff --git a/crates/pumpkin-plugin-api/src/worldgen.rs b/crates/pumpkin-plugin-api/src/worldgen.rs
 index bf127a8fa7ba7e75db5f41055383682cc3b26485..2abc542b5fb3810421adda1d8de122afdaf8fca8 100644
 --- a/crates/pumpkin-plugin-api/src/worldgen.rs
@@ -3693,7 +3717,7 @@ index bf127a8fa7ba7e75db5f41055383682cc3b26485..2abc542b5fb3810421adda1d8de122af
      }
  }
 diff --git a/crates/pumpkin-plugin-api/wit/plugin.wit b/crates/pumpkin-plugin-api/wit/plugin.wit
-index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..608d21b656ddbeb4b0d87b4ea45326483e0709b9 100644
+index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4184dc6a5 100644
 --- a/crates/pumpkin-plugin-api/wit/plugin.wit
 +++ b/crates/pumpkin-plugin-api/wit/plugin.wit
 @@ -89,16 +89,16 @@ interface attributes {
@@ -3733,7 +3757,23 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..608d21b656ddbeb4b0d87b4ea4532648
          /// Broadcasts custom server links to all connected players (displayed in the client Esc pause menu in 1.21+).
          set-server-links: func(links: list<server-link>);
          /// Returns every permission node registered on the server, by Pumpkin and by plugins.
-@@ -18453,6 +18456,8 @@ interface %world {
+@@ -18414,6 +18417,15 @@ interface %world {
+         properties: list<tuple<string, string>>,
+     }
+ 
++    /// A 16x16x16 section, indexed y*256 + z*16 + x. Empty arrays are unchanged.
++    /// Block IDs are big-endian u16; light packs sky in the high nibble and block in the low nibble.
++    @since(version = 0.2.1)
++    record chunk-section-data {
++        block-states: list<u8>,
++        biomes: list<u8>,
++        light: list<u8>,
++    }
++
+     /// Controls how a chunk generation stage is executed.
+     @since(version = 0.2.1)
+     enum phase-mode {
+@@ -18453,6 +18465,8 @@ interface %world {
          noise,
          surface,
          features,
@@ -3742,17 +3782,17 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..608d21b656ddbeb4b0d87b4ea4532648
      }
  
      /// Equipment slots available on living entities (mobs, armor stands, players).
-@@ -18816,6 +18821,9 @@ interface %world {
-         set-chunk-force-loaded: func(x: s32, z: s32, forced: bool);
-         /// Returns the coordinates `(x, z)` of all force-loaded chunks in this world.
-         get-force-loaded-chunks: func() -> list<tuple<s32, s32>>;
+@@ -18786,6 +18800,9 @@ interface %world {
+         get-id: func() -> string;
+         /// Returns the unique UUID of this world.
+         get-uuid: func() -> uuid;
 +        /// Resends a chunk (including section biomes and light) to viewers and invalidates its encoded snapshot.
 +        @since(version = 0.2.1)
 +        refresh-chunk: func(x: s32, z: s32) -> bool;
-         /// Gets the block state ID at the specified position.
-         get-block-state-id: func(pos: block-pos) -> u16;
-         /// Gets detailed block state information at the specified position.
-@@ -18903,6 +18911,9 @@ interface %world {
+         /// Returns the world generation seed of this world.
+         get-seed: func() -> s64;
+         /// Gets the world border associated with this world (alias for get-world-border).
+@@ -18903,6 +18920,9 @@ interface %world {
          get-max-y: func() -> s32;
          /// Returns the total vertical height of this world in blocks.
          get-height: func() -> u32;
@@ -3762,7 +3802,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..608d21b656ddbeb4b0d87b4ea4532648
          /// Returns the logical height of this world in blocks (e.g. for chorus fruit and nether portals).
          get-logical-height: func() -> u32;
          /// Returns the sky light level at the specified position.
-@@ -18962,6 +18973,13 @@ interface %world {
+@@ -18962,6 +18982,13 @@ interface %world {
          save: async func() -> result<_, string>;
          /// Sets a custom chunk generator for this world using a registered generator ID.
          set-chunk-generator: func(generator-id: u32);
@@ -3776,7 +3816,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..608d21b656ddbeb4b0d87b4ea4532648
          /// Sets a dedicated synchronous worldgen worker module with per-phase vanilla/custom routing.
          /// It replaces the world's base generator and keeps its overlays.
          /// Chunks that are already generated keep their terrain. Chunks still generating run their
-@@ -19024,6 +19042,45 @@ interface %world {
+@@ -19024,6 +19051,45 @@ interface %world {
          get-min-y: func() -> s32;
          /// Returns the height of the chunk in blocks.
          get-height: func() -> u32;
@@ -3822,22 +3862,6 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..608d21b656ddbeb4b0d87b4ea4532648
          /// Sets the block state ID at local coordinates (0..16, y, 0..16).
          set-block-state-id: func(x: u8, y: s32, z: u8, state-id: u16);
          /// Gets the block state ID at local coordinates (0..16, y, 0..16).
-@@ -19040,6 +19097,15 @@ interface %world {
-         fill-biome: func(biome: biome);
-     }
- 
-+    /// A 16x16x16 section, indexed y*256 + z*16 + x. Empty arrays are unchanged.
-+    /// Block IDs are big-endian u16; light packs sky in the high nibble and block in the low nibble.
-+    @since(version = 0.2.1)
-+    record chunk-section-data {
-+        block-states: list<u8>,
-+        biomes: list<u8>,
-+        light: list<u8>,
-+    }
-+
-     resource chunk {
-         /// Gets the chunk's X coordinate.
-         get-x: func() -> s32;
 @@ -19087,6 +19153,12 @@ interface %world {
          /// Sets the 4x4x4 biome cell containing the specified position relative to the chunk.
          /// X and Z must be in the range [0, 15].
@@ -4062,7 +4086,7 @@ index a4a808bd7c098e1ee4f561e86be58ae98d29222c..422879b95d32f24ec0637f552b0a95c4
              effect_type,
              duration: u32::try_from(effect.duration).unwrap_or(0),
 diff --git a/crates/pumpkin-plugin-host/src/world.rs b/crates/pumpkin-plugin-host/src/world.rs
-index 7df380b07a61e8cafc29df8290ed3c3de2c983b4..1fd352cc5b41c497397be5f19f9569a36f5bfb54 100644
+index 7df380b07a61e8cafc29df8290ed3c3de2c983b4..c7d2be9710144f19961a64887ea08fd284b46393 100644
 --- a/crates/pumpkin-plugin-host/src/world.rs
 +++ b/crates/pumpkin-plugin-host/src/world.rs
 @@ -180,6 +180,26 @@ pub trait GeneratorBackend: Send + Sync {
@@ -4096,7 +4120,7 @@ index 7df380b07a61e8cafc29df8290ed3c3de2c983b4..1fd352cc5b41c497397be5f19f9569a3
          self.0.uuid.into()
      }
  
-+    /// Resends a chunk (including section biomes and light) and invalidates its encoded snapshot.
++    /// Resends a chunk (including section biomes and light) to viewers and invalidates its encoded snapshot.
 +    #[api(since = "0.2.1")]
 +    #[must_use]
 +    pub fn refresh_chunk(&self, x: i32, z: i32) -> bool {
@@ -4206,7 +4230,7 @@ index 7df380b07a61e8cafc29df8290ed3c3de2c983b4..1fd352cc5b41c497397be5f19f9569a3
      /// It replaces the world's base generator and keeps its overlays.
      /// Chunks that are already generated keep their terrain. Chunks still generating run their
 diff --git a/crates/pumpkin-plugin-host/src/world_chunks.rs b/crates/pumpkin-plugin-host/src/world_chunks.rs
-index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912694bd61c 100644
+index 50215aaf77aa132f1404ad593f70c89134a98b7d..683c23cbe3625ea7e230ae538f500b7d6b2470a0 100644
 --- a/crates/pumpkin-plugin-host/src/world_chunks.rs
 +++ b/crates/pumpkin-plugin-host/src/world_chunks.rs
 @@ -7,6 +7,7 @@ use crate::{
@@ -4217,12 +4241,13 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
  use pumpkin_util::math::{position::BlockPos as InternalBlockPos, vector2::Vector2};
  use pumpkin_world::{
      ProtoChunk,
-@@ -28,6 +29,15 @@ pub type World = Arc<CoreWorld>;
+@@ -28,6 +29,16 @@ pub type World = Arc<CoreWorld>;
  pub type Entity = Arc<dyn EntityBase>;
  pub type Chunk = (Arc<CoreWorld>, Weak<ChunkData>);
  pub type WorldBorder = Arc<CoreWorld>;
 +
-+/// Section data indexed y*256 + z*16 + x. Empty arrays are unchanged.
++/// A 16x16x16 section, indexed y*256 + z*16 + x. Empty arrays are unchanged.
++/// Block IDs are big-endian u16; light packs sky in the high nibble and block in the low nibble.
 +#[api(since = "0.2.1")]
 +pub struct ChunkSectionData {
 +    pub block_states: Vec<u8>,
@@ -4233,7 +4258,7 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
  #[api(import = "biomes")]
  pub type Biome = BiomeIndex;
  #[api(import = "block-entity", mapped)]
-@@ -116,6 +126,160 @@ pub enum GenerationPhase {
+@@ -116,6 +127,160 @@ pub enum GenerationPhase {
      Noise,
      Surface,
      Features,
@@ -4394,7 +4419,7 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
  }
  
  #[derive(Clone)]
-@@ -125,6 +289,8 @@ pub struct ChunkBuffer {
+@@ -125,6 +290,8 @@ pub struct ChunkBuffer {
      pub min_y: i32,
      pub height: u32,
      pub proto_chunk: Arc<Mutex<ProtoChunk>>,
@@ -4403,11 +4428,11 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
  }
  
  #[repr(transparent)]
-@@ -373,6 +539,101 @@ impl ChunkHandle {
+@@ -373,6 +540,101 @@ impl ChunkHandle {
          Ok(())
      }
  
-+    /// Gets all 4096 block states, per-block biomes and packed sky/block light in a section.
++    /// Gets the complete section palette and light data for an absolute section index.
 +    #[api(since = "0.2.1")]
 +    pub fn get_section_data(&self, section_index: u32) -> HostResult<ChunkSectionData> {
 +        let chunk = self.loaded_data()?;
@@ -4439,7 +4464,7 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
 +        Ok(ChunkSectionData { block_states: blocks, biomes, light })
 +    }
 +
-+    /// Applies a section as a batch. Empty arrays leave that layer unchanged.
++    /// Applies changed section entries in a single batch. Optional notify refreshes viewers.
 +    #[api(since = "0.2.1")]
 +    pub fn set_section_data(&self, section_index: u32, data: ChunkSectionData, notify: bool) -> HostResult<()> {
 +        let chunk = self.loaded_data()?;
@@ -4505,7 +4530,7 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
      /// Gets the block entity at the specified position relative to the chunk, if any.
      /// X and Z must be in the range [0, 15].
      pub fn get_block_entity(&self, pos: BlockPos) -> HostResult<Option<BlockEntityType>> {
-@@ -753,6 +1014,145 @@ impl ChunkBufferHandle {
+@@ -753,6 +1015,145 @@ impl ChunkBufferHandle {
          self.0.height
      }
  
@@ -4651,7 +4676,7 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
      /// Sets the block state ID at local coordinates (0..16, y, 0..16).
      pub fn set_block_state_id(&self, x: u8, y: i32, z: u8, state_id: u16) {
          if x < 16 && z < 16 {
-@@ -766,7 +1166,7 @@ impl ChunkBufferHandle {
+@@ -766,7 +1167,7 @@ impl ChunkBufferHandle {
              let block_state = pumpkin_data::BlockState::from_id(
                  BlockStateId::new(state_id).unwrap_or(BlockStateId::AIR),
              );
@@ -4660,7 +4685,7 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
          }
      }
  
-@@ -803,7 +1203,7 @@ impl ChunkBufferHandle {
+@@ -803,7 +1204,7 @@ impl ChunkBufferHandle {
              .unwrap_or_else(std::sync::PoisonError::into_inner);
          for x in 0..16 {
              for z in 0..16 {
@@ -4669,7 +4694,7 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
              }
          }
      }
-@@ -822,7 +1222,7 @@ impl ChunkBufferHandle {
+@@ -822,7 +1223,7 @@ impl ChunkBufferHandle {
                  .lock()
                  .unwrap_or_else(std::sync::PoisonError::into_inner);
              for y in min_y..=max_y {
@@ -4678,7 +4703,7 @@ index 50215aaf77aa132f1404ad593f70c89134a98b7d..1c501199fcbed3530df1682189461912
              }
          }
      }
-@@ -854,7 +1254,7 @@ impl ChunkBufferHandle {
+@@ -854,7 +1255,7 @@ impl ChunkBufferHandle {
          for x in min_x..=max_x {
              for y in min_y..=max_y {
                  for z in min_z..=max_z {
@@ -4806,10 +4831,26 @@ index 33761b3155bf7a5de08f0ee7f100463abff24730..3abb6b7ad648ecedecbd107aecab69b6
          set-server-links: func(links: list<server-link>);
          /// Returns every permission node registered on the server, by Pumpkin and by plugins.
 diff --git a/crates/pumpkin-plugin-wit/v0.2/world.wit b/crates/pumpkin-plugin-wit/v0.2/world.wit
-index 5672508473b1a873f72aa5b477cefe5aa4cb8297..b357d621bfd90567d0694e6543d30f0686dcf0e8 100644
+index 5672508473b1a873f72aa5b477cefe5aa4cb8297..bd49761de0a8dc549c6a48d47a0f8ebe1437deb0 100644
 --- a/crates/pumpkin-plugin-wit/v0.2/world.wit
 +++ b/crates/pumpkin-plugin-wit/v0.2/world.wit
-@@ -331,6 +331,8 @@ interface %world {
+@@ -292,6 +292,15 @@ interface %world {
+         properties: list<tuple<string, string>>,
+     }
+ 
++    /// A 16x16x16 section, indexed y*256 + z*16 + x. Empty arrays are unchanged.
++    /// Block IDs are big-endian u16; light packs sky in the high nibble and block in the low nibble.
++    @since(version = 0.2.1)
++    record chunk-section-data {
++        block-states: list<u8>,
++        biomes: list<u8>,
++        light: list<u8>,
++    }
++
+     /// Controls how a chunk generation stage is executed.
+     @since(version = 0.2.1)
+     enum phase-mode {
+@@ -331,6 +340,8 @@ interface %world {
          noise,
          surface,
          features,
@@ -4818,17 +4859,17 @@ index 5672508473b1a873f72aa5b477cefe5aa4cb8297..b357d621bfd90567d0694e6543d30f06
      }
  
      /// Equipment slots available on living entities (mobs, armor stands, players).
-@@ -694,6 +696,9 @@ interface %world {
-         set-chunk-force-loaded: func(x: s32, z: s32, forced: bool);
-         /// Returns the coordinates `(x, z)` of all force-loaded chunks in this world.
-         get-force-loaded-chunks: func() -> list<tuple<s32, s32>>;
+@@ -664,6 +675,9 @@ interface %world {
+         get-id: func() -> string;
+         /// Returns the unique UUID of this world.
+         get-uuid: func() -> uuid;
 +        /// Resends a chunk (including section biomes and light) to viewers and invalidates its encoded snapshot.
 +        @since(version = 0.2.1)
 +        refresh-chunk: func(x: s32, z: s32) -> bool;
-         /// Gets the block state ID at the specified position.
-         get-block-state-id: func(pos: block-pos) -> u16;
-         /// Gets detailed block state information at the specified position.
-@@ -781,6 +786,9 @@ interface %world {
+         /// Returns the world generation seed of this world.
+         get-seed: func() -> s64;
+         /// Gets the world border associated with this world (alias for get-world-border).
+@@ -781,6 +795,9 @@ interface %world {
          get-max-y: func() -> s32;
          /// Returns the total vertical height of this world in blocks.
          get-height: func() -> u32;
@@ -4838,7 +4879,7 @@ index 5672508473b1a873f72aa5b477cefe5aa4cb8297..b357d621bfd90567d0694e6543d30f06
          /// Returns the logical height of this world in blocks (e.g. for chorus fruit and nether portals).
          get-logical-height: func() -> u32;
          /// Returns the sky light level at the specified position.
-@@ -840,6 +848,13 @@ interface %world {
+@@ -840,6 +857,13 @@ interface %world {
          save: async func() -> result<_, string>;
          /// Sets a custom chunk generator for this world using a registered generator ID.
          set-chunk-generator: func(generator-id: u32);
@@ -4852,7 +4893,7 @@ index 5672508473b1a873f72aa5b477cefe5aa4cb8297..b357d621bfd90567d0694e6543d30f06
          /// Sets a dedicated synchronous worldgen worker module with per-phase vanilla/custom routing.
          /// It replaces the world's base generator and keeps its overlays.
          /// Chunks that are already generated keep their terrain. Chunks still generating run their
-@@ -902,6 +917,45 @@ interface %world {
+@@ -902,6 +926,45 @@ interface %world {
          get-min-y: func() -> s32;
          /// Returns the height of the chunk in blocks.
          get-height: func() -> u32;
@@ -4898,22 +4939,6 @@ index 5672508473b1a873f72aa5b477cefe5aa4cb8297..b357d621bfd90567d0694e6543d30f06
          /// Sets the block state ID at local coordinates (0..16, y, 0..16).
          set-block-state-id: func(x: u8, y: s32, z: u8, state-id: u16);
          /// Gets the block state ID at local coordinates (0..16, y, 0..16).
-@@ -918,6 +972,15 @@ interface %world {
-         fill-biome: func(biome: biome);
-     }
- 
-+    /// A 16x16x16 section, indexed y*256 + z*16 + x. Empty arrays are unchanged.
-+    /// Block IDs are big-endian u16; light packs sky in the high nibble and block in the low nibble.
-+    @since(version = 0.2.1)
-+    record chunk-section-data {
-+        block-states: list<u8>,
-+        biomes: list<u8>,
-+        light: list<u8>,
-+    }
-+
-     resource chunk {
-         /// Gets the chunk's X coordinate.
-         get-x: func() -> s32;
 @@ -965,6 +1028,12 @@ interface %world {
          /// Sets the 4x4x4 biome cell containing the specified position relative to the chunk.
          /// X and Z must be in the range [0, 15].
