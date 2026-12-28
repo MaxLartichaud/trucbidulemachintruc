@@ -32,7 +32,7 @@ index 1415afc3e265a0b9786b4251d7c8b8e0960b1170..ee358df95f01b0ef7dea32ed82e7f569
      fi
  fi
 diff --git a/java/patchbukkit-test-plugin/build.gradle.kts b/java/patchbukkit-test-plugin/build.gradle.kts
-index b1eb90e591df504338e913b915d5514a5b42b175..38a1d7aac0a7d93d482ca5cb98f864a6c8e427d6 100644
+index b1eb90e591df504338e913b915d5514a5b42b175..a1dd50469f05042f7b087f72bba9b54222a9ad66 100644
 --- a/java/patchbukkit-test-plugin/build.gradle.kts
 +++ b/java/patchbukkit-test-plugin/build.gradle.kts
 @@ -11,7 +11,7 @@ repositories {
@@ -40,7 +40,7 @@ index b1eb90e591df504338e913b915d5514a5b42b175..38a1d7aac0a7d93d482ca5cb98f864a6
  dependencies {
      compileOnly(project(":patchbukkit"))
 -    compileOnly("io.papermc.paper:paper-api:26.3.build.205-stable")
-+    compileOnly("io.papermc.paper:paper-api:26.4.1.build.91-stable")
++    compileOnly("io.papermc.paper:paper-api:26.4.1.build.91-beta")
  }
  
  java {
@@ -58,7 +58,7 @@ index 276548565400b529e48d6c6726724cc0018791ef..078a11720bfe350151e311883eeb27a7
  commands:
    pbtest:
 diff --git a/java/patchbukkit/build.gradle.kts b/java/patchbukkit/build.gradle.kts
-index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..1a0a4b6a9c1b16e034e59b36966dd8633d7af747 100644
+index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..97f8e575a03a40a3809aacb32ef577ca0cc3b66e 100644
 --- a/java/patchbukkit/build.gradle.kts
 +++ b/java/patchbukkit/build.gradle.kts
 @@ -47,7 +47,7 @@ repositories {
@@ -66,7 +66,7 @@ index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..1a0a4b6a9c1b16e034e59b36966dd863
  
  dependencies {
 -    paperweight.paperDevBundle("26.3.build.205-stable")
-+    paperweight.paperDevBundle("26.4.1.build.91-stable")
++    paperweight.paperDevBundle("26.4.1.build.91-beta")
  
      // Shipped by the Paper server's libraries/ at runtime: compile against them,
      // but don't bundle them, so plugins see the exact versions Paper uses.
