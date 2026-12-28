@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   verify:
@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! ./run.sh build 2>&1 | tee build.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
+          if ! ./run.sh build --release 2>&1 | tee build.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
             python3 - <<'PY'
           from pathlib import Path
           lines = Path('build.log').read_text(errors='replace').splitlines()
@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! ./run.sh test 2>&1 | tee test.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
+          if ! ./run.sh test --release 2>&1 | tee test.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
             python3 - <<'PY'
           import xml.etree.ElementTree as ET
           from pathlib import Path
@@ -78,7 +78,7 @@ jobs:
           from pathlib import Path
           paths = sorted(set(Path('pumpkin/crates/pumpkin-plugin-api/src/generated').glob('*.rs')) | set(Path('pumpkin/crates/pumpkin-plugin-wit/v0.2').glob('*.wit')) | {Path('pumpkin/crates/pumpkin-plugin-api/wit/plugin.wit'), Path('pumpkin/tools/pumpkin-api-compiler/contracts/v0_2/abi.lock')})
           before = {path: path.read_text() for path in paths if path.exists()}
-          result = subprocess.run(['cargo', 'run', '--locked', '-p', 'pumpkin-codegen', '--', 'event-wit-sync'], cwd='pumpkin', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          result = subprocess.run(['cargo', 'run', '--release', '--locked', '-p', 'pumpkin-codegen', '--', 'event-wit-sync'], cwd='pumpkin', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
           if result.returncode:
               message = result.stdout[-10000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print('::warning title=Pumpkin API generation failed::' + message)
@@ -111,9 +111,10 @@ jobs:
         with:
           name: patchbukkit-linux
           path: |
+            pumpkin/target/release/pumpkin
+            patchbukkit/rust/target/release/libpatchbukkit.so
             patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar
-            patchbukkit/rust/target/debug/libpatchbukkit.so
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Upload diagnostics
         if: ${{ always() }}
         uses: actions/upload-artifact@v5
@@ -124,3 +125,19 @@ jobs:
             test.log
             patchbukkit/java/patchbukkit/build/test-results/test/*.xml
           if-no-files-found: ignore
+      - name: Publish Release binaries
+        if: github.event_name == 'push' && github.ref == 'refs/heads/arena/f0cfaf9d-trucbidulemachintruc'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -x pumpkin/target/release/pumpkin
+          test -s patchbukkit/rust/target/release/libpatchbukkit.so
+          test -s patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar
+          file pumpkin/target/release/pumpkin
+          TAG="latest"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}" --target "$GITHUB_SHA" --prerelease
+          gh release upload "$TAG" \
+            pumpkin/target/release/pumpkin \
+            patchbukkit/rust/target/release/libpatchbukkit.so \
+            patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar \
+            --clobber
