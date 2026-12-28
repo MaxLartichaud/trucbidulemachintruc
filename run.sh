@@ -27,6 +27,11 @@ apply_patch() {
     if git -C "$dir" apply --reverse --check "$patch" >/dev/null 2>&1; then
         return
     fi
+    # Cargo may update PatchBukkit's lockfile when resolving the local Pumpkin paths.
+    # The integration is still applied if every other file reverses cleanly.
+    if git -C "$dir" apply --reverse --check --exclude=rust/Cargo.lock "$patch" >/dev/null 2>&1; then
+        return
+    fi
     git -C "$dir" apply --check "$patch"
     git -C "$dir" apply "$patch"
 }

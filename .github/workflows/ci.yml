@@ -20,7 +20,9 @@ jobs:
           java-version: '25'
       - uses: dtolnay/rust-toolchain@stable
       - name: Prepare pinned sources
-        run: ./run.sh setup
+        run: |
+          ./run.sh setup
+          cp patchbukkit/rust/Cargo.lock "$RUNNER_TEMP/patchbukkit-lock-before"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -59,6 +61,20 @@ jobs:
           PY
             exit 1
           fi
+      - name: Report generated PatchBukkit lockfile changes
+        if: ${{ always() }}
+        run: |
+          python3 - <<'PY'
+          import base64, difflib, gzip, os
+          from pathlib import Path
+          before = Path(os.environ['RUNNER_TEMP']) / 'patchbukkit-lock-before'
+          current = Path('patchbukkit/rust/Cargo.lock')
+          if before.exists() and current.exists():
+              delta = ''.join(difflib.unified_diff(before.read_text().splitlines(keepends=True), current.read_text().splitlines(keepends=True), fromfile='a/rust/Cargo.lock', tofile='b/rust/Cargo.lock'))
+              if delta:
+                  payload = base64.b64encode(gzip.compress(delta.encode(), mtime=0)).decode()
+                  print('::notice title=PatchBukkit lock delta (gzip/base64)::' + payload)
+          PY
       - name: Upload PatchBukkit artifacts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5
