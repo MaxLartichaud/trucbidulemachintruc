@@ -106,7 +106,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..c1f5b3757856959d9b94535576839e17
                      if (suggestions != null && !suggestions.isEmpty()) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0847e260feaa940244cddb43a14ba92d85ed27b
+index 0000000000000000000000000000000000000000..89d8e280b3db283768758e0f6cdfed58af6fdd06
 --- /dev/null
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
 @@ -0,0 +1,693 @@
@@ -205,7 +205,7 @@ index 0000000000000000000000000000000000000000..d0847e260feaa940244cddb43a14ba92
 +        }
 +    }
 +
-+    private static List<BlockPopulator> wrap(World world, List<BlockPopulator> list) {
++    public static List<BlockPopulator> wrap(World world, List<BlockPopulator> list) {
 +        if (world == null || list == null || list instanceof PopulatorList) return list;
 +        synchronized (POPULATORS) {
 +            return POPULATORS.computeIfAbsent(list, original -> new PopulatorList(world, original));
