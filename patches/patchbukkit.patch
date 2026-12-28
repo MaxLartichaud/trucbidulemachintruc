@@ -79,7 +79,7 @@ index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..97f8e575a03a40a3809aacb32ef577ca
      duplicatesStrategy = DuplicatesStrategy.EXCLUDE
      manifest {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
-index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03e2f09f3a 100644
+index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd78060450439a24 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 @@ -29,7 +29,7 @@ import patchbukkit.command.RegisterCommandRequest;
@@ -105,7 +105,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
              }
          }
      }
-@@ -161,63 +162,34 @@ public final class CommandBridge {
+@@ -161,63 +162,71 @@ public final class CommandBridge {
          String fallbackPrefix,
          Command command
      ) {
@@ -124,10 +124,14 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
 -                    }
 -                }
 -            } catch (Throwable ignored) {}
--        }
++            // The private registration hook also runs for aliases that Paper rejected.
++            // The forwarding map is authoritative: never synthesize bare aliases for /commands.
++            if (map.getKnownCommands().get(key) != command) return;
+         }
 -        onBukkitCommandRegistered(label, fallbackPrefix, command);
--    }
--
++        onBukkitCommandRegistered(key, fallbackPrefix, command);
+     }
+ 
 -    private static void registerSlashVariants(
 -        Map<String, Command> known,
 -        String rawKey,
@@ -149,31 +153,13 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
 -            String pfx = fallbackPrefix.trim().toLowerCase(java.util.Locale.ROOT);
 -            putIfMissing(known, pfx + ":" + clean, command);
 -            putIfMissing(known, "/" + pfx + ":" + clean, command);
--        }
--    }
--
--    private static void putIfMissing(Map<String, Command> known, String key, Command command) {
--        if (!known.containsKey(key)) {
--            known.put(key, command);
-+            // The private registration hook also runs for aliases that Paper rejected.
-+            // The forwarding map is authoritative: never synthesize bare aliases for /commands.
-+            if (map.getKnownCommands().get(key) != command) return;
-         }
-+        onBukkitCommandRegistered(key, fallbackPrefix, command);
-     }
- 
-     private static boolean isVanillaCommand(Command command) {
-         if (command == null) return false;
-         if (command instanceof org.bukkit.command.PluginIdentifiableCommand) return false;
--        if (command instanceof org.bukkit.craftbukkit.command.VanillaCommandWrapper
--            || command instanceof org.bukkit.command.defaults.BukkitCommand) {
--            return true;
--        }
++    private static boolean isVanillaCommand(Command command) {
++        if (command == null) return false;
++        if (command instanceof org.bukkit.command.PluginIdentifiableCommand) return false;
 +        if (command instanceof org.bukkit.craftbukkit.command.VanillaCommandWrapper) return true;
-         String className = command.getClass().getName();
-         return className.startsWith("net.minecraft.")
-             || className.startsWith("org.bukkit.craftbukkit.command.")
--            || className.startsWith("org.bukkit.command.defaults.");
++        String className = command.getClass().getName();
++        return className.startsWith("net.minecraft.")
++            || className.startsWith("org.bukkit.craftbukkit.command.")
 +            || className.startsWith("org.bukkit.command.defaults.")
 +            || className.startsWith("co.aikar.timings.");
 +    }
@@ -183,11 +169,61 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
 +            return PaperCommands.INSTANCE.getDispatcherInternal();
 +        } catch (IllegalStateException ignored) {
 +            return null;
+         }
+     }
+ 
+-    private static void putIfMissing(Map<String, Command> known, String key, Command command) {
+-        if (!known.containsKey(key)) {
+-            known.put(key, command);
++    /**
++     * The upstream Minecraft dispatcher that PaperCommands mirrors API command nodes into.
++     * Vanilla parse/execute runs here (this is the path real Paper uses for chat commands);
++     * the Paper API dispatcher root only delegates child lookup to this tree, so API nodes
++     * registered through PaperCommands are executed through this dispatcher instead.
++     */
++    private static com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack> upstreamDispatcher() {
++        try {
++            return HeadlessPaperServer.get().server.getServer().getCommands().upstreamDispatcher;
++        } catch (Throwable ignored) {
++            return null;
+         }
+     }
+ 
+-    private static boolean isVanillaCommand(Command command) {
+-        if (command == null) return false;
+-        if (command instanceof org.bukkit.command.PluginIdentifiableCommand) return false;
+-        if (command instanceof org.bukkit.craftbukkit.command.VanillaCommandWrapper
+-            || command instanceof org.bukkit.command.defaults.BukkitCommand) {
+-            return true;
++    /**
++     * Resolves the Minecraft source stack for a sender. The Paper API source stack returned
++     * by {@code VanillaCommandWrapper.getListener} is implemented by the Minecraft stack, so
++     * the same instance serves both dispatchers; falls back to the server console stack.
++     */
++    private static net.minecraft.commands.CommandSourceStack brigadierSource(org.bukkit.command.CommandSender sender) {
++        try {
++            var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
++            if (source instanceof net.minecraft.commands.CommandSourceStack mcSource) {
++                return mcSource;
++            }
++        } catch (Throwable ignored) {
+         }
+-        String className = command.getClass().getName();
+-        return className.startsWith("net.minecraft.")
+-            || className.startsWith("org.bukkit.craftbukkit.command.")
+-            || className.startsWith("org.bukkit.command.defaults.");
++        try {
++            var fallback = HeadlessPaperServer.get().server.getServer().createCommandSourceStack();
++            if (fallback instanceof net.minecraft.commands.CommandSourceStack mcSource) {
++                return mcSource;
++            }
++        } catch (Throwable ignored) {
 +        }
++        return null;
      }
  
      public static void captureVanillaCommands(net.minecraft.server.dedicated.DedicatedServer server) {
-@@ -225,16 +197,17 @@ public final class CommandBridge {
+@@ -225,16 +234,17 @@ public final class CommandBridge {
          CraftServer craftServer = server.server;
          try {
              for (Map.Entry<String, Command> entry : craftServer.getCommandMap().getKnownCommands().entrySet()) {
@@ -208,7 +244,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
                          VANILLA_COMMANDS.add(lit.getLiteral().trim().toLowerCase(java.util.Locale.ROOT));
                      }
                  }
-@@ -246,12 +219,22 @@ public final class CommandBridge {
+@@ -246,12 +256,22 @@ public final class CommandBridge {
          PluginMeta pluginMeta,
          String label,
          String description,
@@ -234,7 +270,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
      }
  
      public static void onBukkitCommandRegistered(String label, String fallbackPrefix, Command command) {
-@@ -268,59 +251,74 @@ public final class CommandBridge {
+@@ -268,59 +288,74 @@ public final class CommandBridge {
                  }
              }
          }
@@ -343,7 +379,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
      private static volatile int lastKnownCommandCount = -1;
  
      public static void checkAndSyncIfNeeded() {
-@@ -351,33 +349,19 @@ public final class CommandBridge {
+@@ -351,33 +386,19 @@ public final class CommandBridge {
              String key = entry.getKey();
              if (key == null) continue;
              String cleanKey = key.trim().toLowerCase(java.util.Locale.ROOT);
@@ -382,7 +418,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
                      }
                  }
              }
-@@ -385,24 +369,8 @@ public final class CommandBridge {
+@@ -385,24 +406,8 @@ public final class CommandBridge {
              LOGGER.log(Level.FINE, "PaperCommands dispatcher not available for sync", t);
          }
  
@@ -409,7 +445,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
      }
  
      private static org.bukkit.command.CommandSender resolveSender(
-@@ -505,11 +473,13 @@ public final class CommandBridge {
+@@ -505,11 +510,13 @@ public final class CommandBridge {
                          LOGGER.info("[PatchBukkit] ServerCommandEvent was cancelled (handled by plugin) for: " + commandLabel(cmdWithoutSlash));
                          return true;
                      }
@@ -428,7 +464,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
                      }
                  } catch (Throwable t) {
                      LOGGER.log(Level.WARNING, "[PatchBukkit] Error firing ServerCommandEvent for: " + commandLabel(cmdWithoutSlash), redacted(t));
-@@ -518,6 +488,8 @@ public final class CommandBridge {
+@@ -518,6 +525,8 @@ public final class CommandBridge {
  
              if (HeadlessPaperServer.isBooted()) {
                  try {
@@ -437,7 +473,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
                      boolean handled = HeadlessPaperServer.get().server.dispatchCommand(sender, cmdWithoutSlash);
                      LOGGER.info("[PatchBukkit] dispatchCommand('" + commandLabel(cmdWithoutSlash) + "') sender=" + sender.getName()
                          + " (" + sender.getClass().getSimpleName() + ") -> " + handled);
-@@ -547,6 +519,33 @@ public final class CommandBridge {
+@@ -547,6 +556,51 @@ public final class CommandBridge {
          }
      }
  
@@ -449,13 +485,31 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
 +        var node = dispatcher != null ? dispatcher.getRoot().getChild(token) : null;
 +        if (node instanceof LiteralCommandNode<?> literal && literal.apiCommandMeta != null
 +            && literal.apiCommandMeta.pluginMeta() != null) {
-+            try {
-+                var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
-+                dispatcher.execute(dispatcher.parse(commandLine, source));
-+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
-+                sender.sendMessage(io.papermc.paper.command.brigadier.MessageComponentSerializer.message().deserialize(e.getRawMessage()));
-+            } catch (Throwable t) {
-+                LOGGER.log(Level.WARNING, "[PatchBukkit] Plugin Brigadier command threw for '" + commandLabel(commandLine) + "'", redacted(t));
++            // Execute on the upstream Minecraft dispatcher that holds the unwrapped API
++            // nodes; fall back to the Paper API dispatcher if that path is unavailable.
++            boolean executed = false;
++            var mcDispatcher = upstreamDispatcher();
++            var mcSource = brigadierSource(sender);
++            if (mcDispatcher != null && mcSource != null) {
++                try {
++                    mcDispatcher.execute(mcDispatcher.parse(commandLine, mcSource));
++                    executed = true;
++                } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
++                    sender.sendMessage(io.papermc.paper.command.brigadier.MessageComponentSerializer.message().deserialize(e.getRawMessage()));
++                    executed = true;
++                } catch (Throwable t) {
++                    LOGGER.log(Level.WARNING, "[PatchBukkit] Upstream Brigadier command threw for '" + commandLabel(commandLine) + "'", redacted(t));
++                }
++            }
++            if (!executed) {
++                try {
++                    var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
++                    dispatcher.execute(dispatcher.parse(commandLine, source));
++                } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
++                    sender.sendMessage(io.papermc.paper.command.brigadier.MessageComponentSerializer.message().deserialize(e.getRawMessage()));
++                } catch (Throwable t) {
++                    LOGGER.log(Level.WARNING, "[PatchBukkit] Plugin Brigadier command threw for '" + commandLabel(commandLine) + "'", redacted(t));
++                }
 +            }
 +            return true;
 +        }
@@ -471,7 +525,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
      public static String[] tabCompleteRaw(
          String senderUuid,
          String senderName,
-@@ -575,25 +574,36 @@ public final class CommandBridge {
+@@ -575,25 +629,45 @@ public final class CommandBridge {
                      loc = new org.bukkit.Location(world, x, y, z);
                  }
              }
@@ -500,9 +554,20 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
 +                if (node instanceof LiteralCommandNode<?> literal && literal.apiCommandMeta != null
 +                    && literal.apiCommandMeta.pluginMeta() != null) {
 +                    try {
-+                        var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
-+                        var suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse(raw, source))
-+                            .get(1, java.util.concurrent.TimeUnit.SECONDS);
++                        com.mojang.brigadier.suggestion.Suggestions suggestions = null;
++                        var mcDispatcher = upstreamDispatcher();
++                        var mcSource = brigadierSource(sender);
++                        if (mcDispatcher != null && mcSource != null) {
++                            suggestions = mcDispatcher.getCompletionSuggestions(mcDispatcher.parse(raw, mcSource))
++                                .get(1, java.util.concurrent.TimeUnit.SECONDS);
+                         }
+-                    }
+-                } catch (Throwable ignored) {}
++                        if (suggestions == null || suggestions.isEmpty()) {
++                            var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
++                            suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse(raw, source))
++                                .get(1, java.util.concurrent.TimeUnit.SECONDS);
++                        }
 +                        if (suggestions != null && !suggestions.isEmpty()) {
 +                            list = new ArrayList<>();
 +                            int start = raw.lastIndexOf(' ') + 1;
@@ -515,9 +580,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03
 +                                }
 +                                list.add(value);
 +                            }
-                         }
--                    }
--                } catch (Throwable ignored) {}
++                        }
 +                    } catch (Throwable ignored) {}
 +                }
 +                if (list == null) list = HeadlessPaperServer.get().server.getCommandMap().tabComplete(sender, raw, loc);
@@ -1953,7 +2016,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..bf144f3c5132510f674b8febd65e8ca6
              }
  
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
-index 4578528d439c9a4e642655d7553ceb636a28febd..e943a835c5003b1eda4a5e0f01514e9597aed8ca 100644
+index 4578528d439c9a4e642655d7553ceb636a28febd..e2635b0ccd3b7a28a33167db85c95a91ced08aa7 100644
 --- a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 +++ b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 @@ -191,15 +191,15 @@ public class HeadlessPaperServerTest {
@@ -2040,7 +2103,7 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..e943a835c5003b1eda4a5e0f01514e95
      @Test
      void shadowOverworldIsLoaded() {
          assertNotNull(server.getLevel(net.minecraft.world.level.Level.OVERWORLD), "Shadow overworld must exist in MinecraftServer");
-@@ -466,6 +515,89 @@ public class HeadlessPaperServerTest {
+@@ -466,6 +515,121 @@ public class HeadlessPaperServerTest {
          assertEquals("candidate1", completions[0]);
      }
  
@@ -2124,7 +2187,39 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..e943a835c5003b1eda4a5e0f01514e95
 +        assertTrue(registered.contains("moderncollisionalias"));
 +        assertTrue(CommandBridge.dispatchRaw(null, "Console", true, "/moderncollision"));
 +        assertTrue(CommandBridge.dispatchRaw(null, "Console", true, "/moderncollisionalias"));
-+        assertEquals(2, runs.get());
++        assertEquals(2, runs.get(), () -> "brigadier executors did not both run; diagnostics:" + brigadierDiagnostics());
++    }
++
++    private String brigadierDiagnostics() {
++        StringBuilder out = new StringBuilder();
++        try {
++            var sender = org.bukkit.Bukkit.getConsoleSender();
++            var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
++            out.append(" source=").append(source == null ? "null" : source.getClass().getName());
++            var paperDispatcher = io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.getDispatcherInternal();
++            var mcDispatcher = HeadlessPaperServer.get().server.getServer().getCommands().upstreamDispatcher;
++            out.append(" paperChild=").append(paperDispatcher.getRoot().getChild("moderncollision") == null ? "null" : "present");
++            out.append(" upstreamChild=").append(mcDispatcher.getRoot().getChild("moderncollision") == null ? "null" : "present");
++            try {
++                var parsed = paperDispatcher.parse("moderncollision", source);
++                out.append(" paperParseCommand=").append(parsed.getContext().build("moderncollision").getCommand() == null ? "null" : "present");
++            } catch (Throwable t) {
++                out.append(" paperParseThrew=").append(t.getClass().getSimpleName()).append(':').append(t.getMessage());
++            }
++            if (source instanceof net.minecraft.commands.CommandSourceStack mcSource) {
++                try {
++                    mcDispatcher.execute(mcDispatcher.parse("moderncollision", mcSource));
++                    out.append(" upstreamExecute=ok");
++                } catch (Throwable t) {
++                    out.append(" upstreamExecuteThrew=").append(t.getClass().getSimpleName()).append(':').append(t.getMessage());
++                }
++            } else {
++                out.append(" sourceNotMcStack");
++            }
++        } catch (Throwable t) {
++            out.append(" diagnosticsThrew=").append(t.getClass().getSimpleName()).append(':').append(t.getMessage());
++        }
++        return out.toString();
 +    }
 +
      @Test
