@@ -1953,7 +1953,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..bf144f3c5132510f674b8febd65e8ca6
              }
  
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
-index 4578528d439c9a4e642655d7553ceb636a28febd..ce0e113801b86bcf926deb6a9d2ba60fb07788fc 100644
+index 4578528d439c9a4e642655d7553ceb636a28febd..e943a835c5003b1eda4a5e0f01514e9597aed8ca 100644
 --- a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 +++ b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 @@ -191,15 +191,15 @@ public class HeadlessPaperServerTest {
@@ -2040,7 +2040,7 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..ce0e113801b86bcf926deb6a9d2ba60f
      @Test
      void shadowOverworldIsLoaded() {
          assertNotNull(server.getLevel(net.minecraft.world.level.Level.OVERWORLD), "Shadow overworld must exist in MinecraftServer");
-@@ -466,6 +515,79 @@ public class HeadlessPaperServerTest {
+@@ -466,6 +515,89 @@ public class HeadlessPaperServerTest {
          assertEquals("candidate1", completions[0]);
      }
  
@@ -2107,9 +2107,19 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..ce0e113801b86bcf926deb6a9d2ba60f
 +            .<io.papermc.paper.command.brigadier.CommandSourceStack>literal("moderncollision")
 +            .executes(context -> { runs.incrementAndGet(); return 1; })
 +            .build();
-+        java.util.Set<String> registered = io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.register(
-+            plugin.getPluginMeta(), node, "test command", java.util.List.of("moderncollisionalias")
-+        );
++        // PaperCommands only accepts registrations inside the LifecycleEvents.COMMANDS
++        // validity window: CraftBukkit calls setValid() before firing the event and
++        // LifecycleEventRunner invalidates the registrar when the event completes,
++        // so mirror that window here instead of registering after boot.
++        io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.setValid();
++        java.util.Set<String> registered;
++        try {
++            registered = io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.register(
++                plugin.getPluginMeta(), node, "test command", java.util.List.of("moderncollisionalias")
++            );
++        } finally {
++            io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.invalidate();
++        }
 +        assertTrue(registered.contains("moderncollision"));
 +        assertTrue(registered.contains("moderncollisionalias"));
 +        assertTrue(CommandBridge.dispatchRaw(null, "Console", true, "/moderncollision"));
