@@ -25,6 +25,7 @@ jobs:
           cp patchbukkit/rust/Cargo.lock "$RUNNER_TEMP/patchbukkit-lock-before"
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: |
             pumpkin
             patchbukkit/rust
@@ -55,9 +56,21 @@ jobs:
           set -o pipefail
           if ! ./run.sh test 2>&1 | tee test.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
             python3 - <<'PY'
+          import xml.etree.ElementTree as ET
           from pathlib import Path
-          message = '\n'.join(Path('test.log').read_text(errors='replace').splitlines()[-35:])
-          print('::error title=Test failure::' + message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          details = []
+          for report in sorted(Path('patchbukkit/java/patchbukkit/build/test-results/test').glob('TEST-*.xml')):
+              suite = ET.parse(report).getroot()
+              for case in suite.findall('testcase'):
+                  failure = case.find('failure')
+                  if failure is None:
+                      failure = case.find('error')
+                  if failure is not None:
+                      name = suite.get('name', '') + '::' + case.get('name', '')
+                      details.append('\n'.join([name, failure.get('message', ''), *(failure.text or '').splitlines()[:18]]))
+          lines = Path('test.log').read_text(errors='replace').splitlines()
+          message = '\n\n'.join(details) + '\n\n' + '\n'.join(lines[-12:]) if details else '\n'.join(lines[-35:])
+          print('::error title=Test failure::' + message[-12000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PY
             exit 1
           fi
@@ -92,4 +105,5 @@ jobs:
           path: |
             build.log
             test.log
+            patchbukkit/java/patchbukkit/build/test-results/test/*.xml
           if-no-files-found: ignore

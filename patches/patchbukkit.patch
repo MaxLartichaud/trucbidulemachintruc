@@ -1648,7 +1648,7 @@ index 6f3dede3a226afc68d0f13b428e9756eb92c74ac..78a3af262c7d72f7ae193b7faba5351b
    patchbukkit.common.UUID world_uuid = 1;
    int32 x = 2;
 diff --git a/rust/Cargo.lock b/rust/Cargo.lock
-index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec83543079edc4 100644
+index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..8e27b513895275f43bf880faa51f5fa352f06126 100644
 --- a/rust/Cargo.lock
 +++ b/rust/Cargo.lock
 @@ -19,32 +19,21 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
@@ -1946,6 +1946,15 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
+@@ -1134,7 +1101,7 @@ dependencies = [
+  "libc",
+  "option-ext",
+  "redox_users",
+- "windows-sys 0.61.2",
++ "windows-sys 0.101.0",
+ ]
+ 
+ [[package]]
 @@ -1157,11 +1124,17 @@ dependencies = [
   "litrs",
  ]
@@ -2155,18 +2164,40 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "base64 0.23.1",
   "serde_core",
-@@ -3042,8 +3007,8 @@ dependencies = [
+@@ -3040,10 +3005,30 @@ dependencies = [
+  "syn 3.0.9",
+ ]
  
++[[package]]
++name = "pumpkin-api-compiler"
++version = "0.3.1+26.4.1-26.70"
++dependencies = [
++ "heck",
++ "hex",
++ "prettyplease 0.3.0",
++ "proc-macro2",
++ "quote",
++ "serde",
++ "serde_json",
++ "sha2 0.11.0",
++ "syn 3.0.9",
++ "tempfile",
++ "toml",
++ "wit-bindgen-core",
++ "wit-component 0.264.0",
++ "wit-encoder",
++ "wit-parser 0.264.0",
++]
++
  [[package]]
  name = "pumpkin-auth"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "base64 0.23.1",
   "crypto-bigint",
-@@ -3056,15 +3021,15 @@ dependencies = [
+@@ -3056,15 +3041,14 @@ dependencies = [
   "serde",
   "serde_json",
   "sha2 0.11.0",
@@ -2180,30 +2211,27 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  name = "pumpkin-codecs"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "serde_json",
   "tracing",
-@@ -3072,8 +3037,8 @@ dependencies = [
+@@ -3072,8 +3056,7 @@ dependencies = [
  
  [[package]]
  name = "pumpkin-command"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "pumpkin-codecs",
   "pumpkin-data",
-@@ -3088,11 +3053,11 @@ dependencies = [
+@@ -3088,11 +3071,10 @@ dependencies = [
  
  [[package]]
  name = "pumpkin-config"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "pumpkin-util",
 - "rand 0.10.3",
@@ -2211,21 +2239,20 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "serde",
   "toml",
   "toml-spanner",
-@@ -3102,10 +3067,10 @@ dependencies = [
+@@ -3102,10 +3084,9 @@ dependencies = [
  
  [[package]]
  name = "pumpkin-core"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
 - "aes 0.9.3",
 + "aes",
   "arc-swap",
   "async-trait",
   "axum",
-@@ -3115,11 +3080,13 @@ dependencies = [
+@@ -3115,11 +3096,13 @@ dependencies = [
   "colored",
   "crossbeam",
   "dashmap",
@@ -2240,7 +2267,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "indexmap",
   "libc",
   "libloading 0.9.0",
-@@ -3137,9 +3104,10 @@ dependencies = [
+@@ -3137,9 +3120,10 @@ dependencies = [
   "pumpkin-protocol",
   "pumpkin-util",
   "pumpkin-world",
@@ -2252,7 +2279,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "rsa",
   "rustc-hash",
   "rustls",
-@@ -3151,7 +3119,7 @@ dependencies = [
+@@ -3151,7 +3135,7 @@ dependencies = [
   "sha2 0.11.0",
   "subtle",
   "sysinfo",
@@ -2261,7 +2288,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "time",
   "tokio",
   "tokio-util",
-@@ -3159,20 +3127,21 @@ dependencies = [
+@@ -3159,20 +3143,20 @@ dependencies = [
   "tracing-subscriber",
   "uuid",
   "webrtc",
@@ -2273,8 +2300,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  name = "pumpkin-data"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "crc32c",
   "flate2",
@@ -2286,14 +2312,13 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "reqwest",
   "rustls",
   "serde",
-@@ -3181,10 +3150,19 @@ dependencies = [
+@@ -3181,10 +3165,17 @@ dependencies = [
   "zip",
  ]
  
 +[[package]]
 +name = "pumpkin-datafix"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
 +dependencies = [
 + "pumpkin-data",
 + "pumpkin-nbt",
@@ -2303,12 +2328,11 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  name = "pumpkin-gametest"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "async-trait",
   "pumpkin-data",
-@@ -3194,28 +3172,28 @@ dependencies = [
+@@ -3194,28 +3185,26 @@ dependencies = [
   "pumpkin-world",
   "serde",
   "serde_json",
@@ -2320,8 +2344,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  name = "pumpkin-inventory"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "pumpkin-data",
   "pumpkin-nbt",
@@ -2339,19 +2362,17 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  name = "pumpkin-macros"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "heck",
   "proc-macro-error2",
-@@ -3226,11 +3204,11 @@ dependencies = [
+@@ -3226,11 +3215,10 @@ dependencies = [
  
  [[package]]
  name = "pumpkin-native-wit"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "libloading 0.9.0",
 - "object",
@@ -2359,25 +2380,23 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "pumpkin-native-wit-macro",
   "tokio",
   "tracing",
-@@ -3241,8 +3219,8 @@ dependencies = [
+@@ -3241,8 +3229,7 @@ dependencies = [
  
  [[package]]
  name = "pumpkin-native-wit-macro"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "anyhow",
   "heck",
-@@ -3256,24 +3234,24 @@ dependencies = [
+@@ -3256,24 +3243,49 @@ dependencies = [
  
  [[package]]
  name = "pumpkin-nbt"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "bytes",
   "flate2",
@@ -2388,12 +2407,38 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "uuid",
  ]
  
++[[package]]
++name = "pumpkin-plugin-host"
++version = "0.3.1+26.4.1-26.70"
++dependencies = [
++ "bytes",
++ "postcard",
++ "pumpkin-config",
++ "pumpkin-core",
++ "pumpkin-data",
++ "pumpkin-inventory",
++ "pumpkin-macros",
++ "pumpkin-nbt",
++ "pumpkin-protocol",
++ "pumpkin-util",
++ "pumpkin-world",
++ "rand 0.10.5",
++ "ref-cast",
++ "serde",
++ "serde_json",
++ "sysinfo",
++ "time",
++ "tokio",
++ "tracing",
++ "tracing-serde-structured",
++ "uuid",
++]
++
  [[package]]
  name = "pumpkin-plugin-runtime"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "futures",
 - "thiserror 2.0.21",
@@ -2401,21 +2446,20 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "tokio",
   "tracing",
   "wasmtime",
-@@ -3281,10 +3259,10 @@ dependencies = [
+@@ -3281,10 +3293,9 @@ dependencies = [
  
  [[package]]
  name = "pumpkin-protocol"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
 - "aes 0.9.3",
 + "aes",
   "base64 0.23.1",
   "bitflags 2.13.2",
   "bytes",
-@@ -3296,15 +3274,15 @@ dependencies = [
+@@ -3296,15 +3307,14 @@ dependencies = [
   "pumpkin-util",
   "serde",
   "serde_json",
@@ -2429,12 +2473,11 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  name = "pumpkin-util"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "bytes",
   "colored",
-@@ -3315,89 +3293,23 @@ dependencies = [
+@@ -3315,50 +3325,42 @@ dependencies = [
   "pumpkin-nbt",
   "serde",
   "serde_json",
@@ -2465,8 +2508,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
 -name = "pumpkin-wasm-host-common"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
 + "bytes",
 + "crossbeam",
@@ -2474,27 +2516,38 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
 + "flate2",
   "hex",
   "hyper",
-  "postcard",
+- "postcard",
++ "pumpkin-api-compiler",
   "pumpkin-auth",
-- "pumpkin-core",
-- "pumpkin-data",
-- "pumpkin-inventory",
-- "pumpkin-plugin-runtime",
-- "pumpkin-util",
-- "pumpkin-world",
-- "serde",
-- "serde_json",
+  "pumpkin-core",
+  "pumpkin-data",
+  "pumpkin-inventory",
++ "pumpkin-macros",
++ "pumpkin-native-wit",
++ "pumpkin-nbt",
++ "pumpkin-plugin-host",
+  "pumpkin-plugin-runtime",
++ "pumpkin-protocol",
+  "pumpkin-util",
+  "pumpkin-world",
++ "rand 0.10.5",
++ "ref-cast",
++ "rustc-hash",
+  "serde",
+  "serde_json",
 - "thiserror 2.0.21",
-- "tokio",
-- "tracing",
++ "thiserror",
+  "tokio",
+  "tracing",
 - "tracing-serde-structured",
-- "wasm-encoder 0.264.0",
-- "wasmparser 0.264.0",
-- "wasmtime",
-- "wasmtime-wasi",
-- "wasmtime-wasi-http",
--]
--
++ "uuid",
+  "wasm-encoder 0.264.0",
+  "wasmparser 0.264.0",
+  "wasmtime",
+@@ -3366,63 +3368,9 @@ dependencies = [
+  "wasmtime-wasi-http",
+ ]
+ 
 -[[package]]
 -name = "pumpkin-wasm-host-v0_1"
 -version = "0.2.2+26.3-26.63"
@@ -2527,47 +2580,36 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
 -dependencies = [
 - "bytes",
-  "pumpkin-config",
-  "pumpkin-core",
-  "pumpkin-data",
-@@ -3405,24 +3317,32 @@ dependencies = [
-  "pumpkin-macros",
-  "pumpkin-native-wit",
-  "pumpkin-nbt",
-+ "pumpkin-plugin-runtime",
-  "pumpkin-protocol",
-  "pumpkin-util",
+- "pumpkin-config",
+- "pumpkin-core",
+- "pumpkin-data",
+- "pumpkin-inventory",
+- "pumpkin-macros",
+- "pumpkin-native-wit",
+- "pumpkin-nbt",
+- "pumpkin-protocol",
+- "pumpkin-util",
 - "pumpkin-wasm-host-common",
-  "pumpkin-world",
+- "pumpkin-world",
 - "rand 0.10.3",
-+ "rand 0.10.5",
-+ "rustc-hash",
-+ "serde",
-  "serde_json",
-  "sysinfo",
-+ "thiserror",
-  "time",
-  "tokio",
-  "tracing",
-+ "tracing-serde-structured",
-  "uuid",
-+ "wasm-encoder 0.264.0",
-+ "wasmparser 0.264.0",
-  "wasmtime",
-+ "wasmtime-wasi",
-+ "wasmtime-wasi-http",
- ]
- 
+- "serde_json",
+- "sysinfo",
+- "time",
+- "tokio",
+- "tracing",
+- "uuid",
+- "wasmtime",
+-]
+-
  [[package]]
  name = "pumpkin-world"
 -version = "0.2.2+26.3-26.63"
 -source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
-+version = "0.3.0+26.4.1-26.70"
-+source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++version = "0.3.1+26.4.1-26.70"
  dependencies = [
   "arc-swap",
   "bitflags 2.13.2",
-@@ -3433,18 +3353,20 @@ dependencies = [
+@@ -3433,18 +3381,20 @@ dependencies = [
   "futures",
   "lz4-java-wrc",
   "md5",
@@ -2590,7 +2632,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "tokio",
   "tokio-util",
   "tracing",
-@@ -3508,9 +3430,9 @@ dependencies = [
+@@ -3508,9 +3458,9 @@ dependencies = [
  
  [[package]]
  name = "rand"
@@ -2602,7 +2644,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "chacha20",
   "getrandom 0.4.3",
-@@ -3527,15 +3449,6 @@ dependencies = [
+@@ -3527,15 +3477,6 @@ dependencies = [
   "rand_core 0.9.5",
  ]
  
@@ -2618,7 +2660,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  [[package]]
  name = "rand_core"
  version = "0.9.5"
-@@ -3577,11 +3490,11 @@ version = "0.14.10"
+@@ -3577,11 +3518,11 @@ version = "0.14.10"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
  dependencies = [
@@ -2632,16 +2674,36 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "yasna",
  ]
  
-@@ -3601,7 +3514,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -3601,7 +3542,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
  dependencies = [
   "libredox",
 - "thiserror 2.0.21",
 + "thiserror",
++]
++
++[[package]]
++name = "ref-cast"
++version = "1.0.27"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
++dependencies = [
++ "ref-cast-impl",
++]
++
++[[package]]
++name = "ref-cast-impl"
++version = "1.0.27"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.9",
  ]
  
  [[package]]
-@@ -3702,7 +3615,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -3702,7 +3663,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
  dependencies = [
   "crypto-bigint",
@@ -2650,7 +2712,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -3719,6 +3632,16 @@ dependencies = [
+@@ -3719,6 +3680,16 @@ dependencies = [
   "windows-sys 0.52.0",
  ]
  
@@ -2667,7 +2729,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  [[package]]
  name = "rkyv"
  version = "0.8.18"
-@@ -3760,7 +3683,7 @@ dependencies = [
+@@ -3760,7 +3731,7 @@ dependencies = [
   "crypto-common 0.2.2",
   "crypto-primes",
   "digest 0.11.3",
@@ -2676,7 +2738,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "pkcs1",
   "pkcs8",
   "rand_core 0.10.1",
-@@ -3772,15 +3695,16 @@ dependencies = [
+@@ -3772,15 +3743,16 @@ dependencies = [
  
  [[package]]
  name = "rtc"
@@ -2697,7 +2759,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "rcgen",
   "rtc-crypto",
   "rtc-datachannel",
-@@ -3797,39 +3721,39 @@ dependencies = [
+@@ -3797,39 +3769,39 @@ dependencies = [
   "rtc-srtp",
   "rtc-stun",
   "rtc-turn",
@@ -2749,7 +2811,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "bytes",
   "log",
-@@ -3840,29 +3764,29 @@ dependencies = [
+@@ -3840,29 +3812,29 @@ dependencies = [
  
  [[package]]
  name = "rtc-dtls"
@@ -2786,7 +2848,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "bytes",
   "crc",
-@@ -3879,12 +3803,12 @@ dependencies = [
+@@ -3879,12 +3851,12 @@ dependencies = [
  
  [[package]]
  name = "rtc-interceptor"
@@ -2802,7 +2864,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "rtc-rtcp",
   "rtc-rtp",
   "rtc-shared",
-@@ -3893,9 +3817,9 @@ dependencies = [
+@@ -3893,9 +3865,9 @@ dependencies = [
  
  [[package]]
  name = "rtc-mdns"
@@ -2814,7 +2876,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "bytes",
   "log",
-@@ -3906,23 +3830,23 @@ dependencies = [
+@@ -3906,23 +3878,23 @@ dependencies = [
  
  [[package]]
  name = "rtc-media"
@@ -2844,7 +2906,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "bytes",
   "rtc-shared",
-@@ -3930,66 +3854,66 @@ dependencies = [
+@@ -3930,66 +3902,66 @@ dependencies = [
  
  [[package]]
  name = "rtc-rtp"
@@ -2928,7 +2990,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "byteorder",
   "bytes",
-@@ -4001,15 +3925,15 @@ dependencies = [
+@@ -4001,15 +3973,15 @@ dependencies = [
  
  [[package]]
  name = "rtc-stun"
@@ -2947,7 +3009,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "rtc-crypto",
   "rtc-shared",
   "sansio",
-@@ -4018,15 +3942,17 @@ dependencies = [
+@@ -4018,15 +3990,17 @@ dependencies = [
  
  [[package]]
  name = "rtc-turn"
@@ -2967,7 +3029,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "sansio",
  ]
  
-@@ -4074,9 +4000,9 @@ checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
+@@ -4074,9 +4048,9 @@ checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
  
  [[package]]
  name = "rustc-hash"
@@ -2979,7 +3041,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  
  [[package]]
  name = "rustc_version"
-@@ -4121,10 +4047,11 @@ dependencies = [
+@@ -4121,10 +4095,11 @@ dependencies = [
  
  [[package]]
  name = "rustls"
@@ -2993,7 +3055,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "log",
   "once_cell",
   "ring",
-@@ -4188,6 +4115,7 @@ version = "0.103.16"
+@@ -4188,6 +4163,7 @@ version = "0.103.16"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281"
  dependencies = [
@@ -3001,7 +3063,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "ring",
   "rustls-pki-types",
   "untrusted",
-@@ -4650,33 +4578,13 @@ dependencies = [
+@@ -4650,33 +4626,13 @@ dependencies = [
   "winapi-util",
  ]
  
@@ -3036,7 +3098,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -4990,7 +4898,7 @@ dependencies = [
+@@ -4990,7 +4946,7 @@ dependencies = [
   "log",
   "rand 0.9.5",
   "sha1 0.10.7",
@@ -3045,7 +3107,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -5124,7 +5032,7 @@ checksum = "4a0e2d11620c50695fe12bbbfde96b3477fe606e7284c22d505c12ce51214514"
+@@ -5124,7 +5080,7 @@ checksum = "4a0e2d11620c50695fe12bbbfde96b3477fe606e7284c22d505c12ce51214514"
  dependencies = [
   "getrandom 0.4.3",
   "js-sys",
@@ -3054,7 +3116,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "serde_core",
   "wasm-bindgen",
  ]
-@@ -5323,7 +5231,7 @@ dependencies = [
+@@ -5323,7 +5279,7 @@ dependencies = [
   "log",
   "mach2",
   "memfd",
@@ -3063,7 +3125,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "once_cell",
   "postcard",
   "pulley-interpreter",
-@@ -5363,7 +5271,7 @@ dependencies = [
+@@ -5363,7 +5319,7 @@ dependencies = [
   "hashbrown 0.17.1",
   "indexmap",
   "log",
@@ -3072,7 +3134,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "postcard",
   "rustc-demangle",
   "semver",
-@@ -5444,11 +5352,11 @@ dependencies = [
+@@ -5444,11 +5400,11 @@ dependencies = [
   "gimli",
   "itertools",
   "log",
@@ -3086,7 +3148,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "wasmparser 0.263.0",
   "wasmtime-environ",
   "wasmtime-internal-core",
-@@ -5499,7 +5407,7 @@ checksum = "2f4f72e4d5be23320ee4dd70c8020e6ce861a0fb2851e91be91cbc842debddf8"
+@@ -5499,7 +5455,7 @@ checksum = "2f4f72e4d5be23320ee4dd70c8020e6ce861a0fb2851e91be91cbc842debddf8"
  dependencies = [
   "cranelift-codegen",
   "log",
@@ -3095,7 +3157,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "wasmtime-environ",
  ]
  
-@@ -5539,10 +5447,10 @@ dependencies = [
+@@ -5539,10 +5495,10 @@ dependencies = [
   "bytes",
   "futures",
   "libc",
@@ -3108,7 +3170,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "tokio",
   "tracing",
   "url",
-@@ -5602,9 +5510,9 @@ dependencies = [
+@@ -5602,9 +5558,9 @@ dependencies = [
  
  [[package]]
  name = "webpki-root-certs"
@@ -3120,7 +3182,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "rustls-pki-types",
  ]
-@@ -5620,9 +5528,9 @@ dependencies = [
+@@ -5620,9 +5576,9 @@ dependencies = [
  
  [[package]]
  name = "webrtc"
@@ -3132,7 +3194,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "async-broadcast",
   "async-channel",
-@@ -5633,6 +5541,7 @@ dependencies = [
+@@ -5633,6 +5589,7 @@ dependencies = [
   "log",
   "quinn-udp",
   "rtc",
@@ -3140,7 +3202,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "tokio",
  ]
  
-@@ -5696,7 +5605,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+@@ -5696,7 +5653,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
  dependencies = [
   "windows-implement",
   "windows-interface",
@@ -3149,7 +3211,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "windows-result",
   "windows-strings",
  ]
-@@ -5708,7 +5617,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -5708,7 +5665,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
  dependencies = [
   "windows-core",
@@ -3158,7 +3220,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "windows-threading",
  ]
  
-@@ -5740,6 +5649,12 @@ version = "0.2.1"
+@@ -5740,6 +5697,12 @@ version = "0.2.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
  
@@ -3171,7 +3233,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  [[package]]
  name = "windows-numerics"
  version = "0.3.1"
-@@ -5747,7 +5662,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -5747,7 +5710,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
  dependencies = [
   "windows-core",
@@ -3180,7 +3242,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -5756,7 +5671,7 @@ version = "0.4.1"
+@@ -5756,7 +5719,7 @@ version = "0.4.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
  dependencies = [
@@ -3189,7 +3251,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -5765,7 +5680,7 @@ version = "0.5.1"
+@@ -5765,7 +5728,7 @@ version = "0.5.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
  dependencies = [
@@ -3198,7 +3260,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -5783,7 +5698,16 @@ version = "0.61.2"
+@@ -5783,7 +5746,16 @@ version = "0.61.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
  dependencies = [
@@ -3216,7 +3278,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -5808,7 +5732,7 @@ version = "0.2.1"
+@@ -5808,7 +5780,7 @@ version = "0.2.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
  dependencies = [
@@ -3225,7 +3287,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -5882,9 +5806,9 @@ dependencies = [
+@@ -5882,9 +5854,9 @@ dependencies = [
  
  [[package]]
  name = "wit-bindgen-core"
@@ -3237,7 +3299,26 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "anyhow",
   "heck",
-@@ -6017,20 +5941,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -5960,6 +5932,18 @@ dependencies = [
+  "wit-parser 0.264.0",
+ ]
+ 
++[[package]]
++name = "wit-encoder"
++version = "0.264.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "816bd22d93435c9d21ea9f174d5b40733f5ab1e59909e0932f946000f8083a3c"
++dependencies = [
++ "id-arena",
++ "semver",
++ "serde",
++ "wit-parser 0.264.0",
++]
++
+ [[package]]
+ name = "wit-parser"
+ version = "0.263.0"
+@@ -6017,20 +6001,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
  
  [[package]]
@@ -3263,7 +3344,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  ]
  
  [[package]]
-@@ -6039,15 +5956,15 @@ version = "0.18.1"
+@@ -6039,15 +6016,15 @@ version = "0.18.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
  dependencies = [
@@ -3283,7 +3364,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
   "time",
  ]
  
-@@ -6186,9 +6103,9 @@ dependencies = [
+@@ -6186,9 +6163,9 @@ dependencies = [
  
  [[package]]
  name = "zip"
@@ -3295,7 +3376,16 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "constant_time_eq",
   "crc32fast",
-@@ -6217,9 +6134,9 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+@@ -6199,7 +6176,7 @@ dependencies = [
+  "memchr",
+  "nix",
+  "typed-path",
+- "windows-sys 0.61.2",
++ "windows-sys 0.101.0",
+  "zeroize",
+ ]
+ 
+@@ -6217,9 +6194,9 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
  
  [[package]]
  name = "zrip"
@@ -3307,7 +3397,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "zrip-core",
   "zrip-decode",
-@@ -6228,15 +6145,15 @@ dependencies = [
+@@ -6228,15 +6205,15 @@ dependencies = [
  
  [[package]]
  name = "zrip-core"
@@ -3327,7 +3417,7 @@ index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec8354
  dependencies = [
   "fearless_simd",
   "zrip-core",
-@@ -6244,9 +6161,9 @@ dependencies = [
+@@ -6244,9 +6221,9 @@ dependencies = [
  
  [[package]]
  name = "zrip-encode"

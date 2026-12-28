@@ -80,8 +80,8 @@ done
 build() {
     setup
     (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar)
-    (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo build "${cargo_args[@]}")
-    (cd "$ROOT/pumpkin" && cargo build -p pumpkin "${cargo_args[@]}")
+    (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo build --locked "${cargo_args[@]}")
+    (cd "$ROOT/pumpkin" && cargo build --locked -p pumpkin "${cargo_args[@]}")
 }
 
 target_dir() {
@@ -123,8 +123,8 @@ run() {
 test_sources() {
     setup
     (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar :patchbukkit:test)
-    (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo test --lib "${cargo_args[@]}")
-    (cd "$ROOT/pumpkin" && cargo test -p pumpkin-world generation::proto_chunk_test::generated_block_entities_follow_block_state_changes "${cargo_args[@]}")
+    (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo test --locked --lib "${cargo_args[@]}")
+    (cd "$ROOT/pumpkin" && cargo test --locked -p pumpkin-world generation::proto_chunk_test::generated_block_entities_follow_block_state_changes "${cargo_args[@]}")
     (cd "$ROOT/pumpkin" && cargo run --locked -p pumpkin-codegen "${cargo_args[@]}" -- api check)
 }
 
