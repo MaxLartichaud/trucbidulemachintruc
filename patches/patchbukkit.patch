@@ -106,7 +106,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..c1f5b3757856959d9b94535576839e17
                      if (suggestions != null && !suggestions.isEmpty()) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..beb3f96357a0830c53ece8d344fb56cb4a242272
+index 0000000000000000000000000000000000000000..d0847e260feaa940244cddb43a14ba92d85ed27b
 --- /dev/null
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
 @@ -0,0 +1,693 @@
@@ -254,9 +254,9 @@ index 0000000000000000000000000000000000000000..beb3f96357a0830c53ece8d344fb56cb
 +        if (registration != null) WORLDS.putIfAbsent(newUuid, registration);
 +    }
 +
-+    public static void configure(World world, ChunkGenerator generator, BiomeProvider provider) {
++    public static void configure(World world, ChunkGenerator generator, BiomeProvider configuredProvider) {
 +        if (world == null) return;
-+        if (provider == null && generator != null) provider = generator.getDefaultBiomeProvider(world);
++        BiomeProvider provider = configuredProvider != null || generator == null ? configuredProvider : generator.getDefaultBiomeProvider(world);
 +        List<BlockPopulator> worldPopulators = world.getPopulators();
 +        List<BlockPopulator> defaults = generator != null && world.getGenerator() == null ? new ArrayList<>(generator.getDefaultPopulators(world)) : List.of();
 +        boolean hasPopulators = !defaults.isEmpty() || !worldPopulators.isEmpty();
