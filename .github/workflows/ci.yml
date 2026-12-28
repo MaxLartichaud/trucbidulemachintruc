@@ -146,8 +146,9 @@ jobs:
             patchbukkit/rust/target/release/libpatchbukkit.so \
             patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar \
             SHA256SUMS --clobber
-          gh release edit "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}. SHA256SUMS contains checksums for all three binaries." --prerelease
+          gh release edit "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}. SHA256SUMS contains checksums for all three binaries." --target "$GITHUB_SHA" --prerelease --draft=false
           gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets --jq '{tagName,isDraft,isPrerelease,assets:[.assets[].name]}'
+          gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft == false) and (.isPrerelease == true)' | grep -qx true
           gh release view "$TAG" --json assets --jq '[.assets[].name] | sort == ["SHA256SUMS","libpatchbukkit.so","patchbukkit.jar","pumpkin"]' | grep -qx true
           git fetch origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
           git tag -f "$TAG" "$GITHUB_SHA"

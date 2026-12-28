@@ -79,7 +79,7 @@ index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..97f8e575a03a40a3809aacb32ef577ca
      duplicatesStrategy = DuplicatesStrategy.EXCLUDE
      manifest {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
-index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..896ff32a9418e51cdb204fb518c552eb61725e4c 100644
+index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..50ff96f4c449a5ec1d90a2ede415bc03e2f09f3a 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 @@ -29,7 +29,7 @@ import patchbukkit.command.RegisterCommandRequest;
@@ -502,7 +502,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..896ff32a9418e51cdb204fb518c552eb
 +                    try {
 +                        var source = org.bukkit.craftbukkit.command.VanillaCommandWrapper.getListener(sender);
 +                        var suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse(raw, source))
-+                            .get(250, java.util.concurrent.TimeUnit.MILLISECONDS);
++                            .get(1, java.util.concurrent.TimeUnit.SECONDS);
 +                        if (suggestions != null && !suggestions.isEmpty()) {
 +                            list = new ArrayList<>();
 +                            int start = raw.lastIndexOf(' ') + 1;
@@ -2189,7 +2189,7 @@ index e0c3067a7874c91ca3ef47b58bf47bb816ce636e..f10bd2135504e839771952f81cf01c59
          // Test player permission integration
          java.util.UUID uuid = java.util.UUID.randomUUID();
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
-index 01644b3c23487faa38c4743b6099377ba4db8bec..6a485586f7a49c91a2bfca06f8709ae94aa1803b 100644
+index 01644b3c23487faa38c4743b6099377ba4db8bec..ff415dd09b04d4678f768794a18b718db9e64f8b 100644
 --- a/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
 +++ b/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
 @@ -49,6 +49,38 @@ public class VirtualChannelPipelineTest {
@@ -2231,7 +2231,7 @@ index 01644b3c23487faa38c4743b6099377ba4db8bec..6a485586f7a49c91a2bfca06f8709ae9
      @Test
      public void testPlayerHandleAndChannelReflection() throws Exception {
          UUID uuid = UUID.randomUUID();
-@@ -135,6 +167,39 @@ public class VirtualChannelPipelineTest {
+@@ -135,6 +167,44 @@ public class VirtualChannelPipelineTest {
          assertNotNull(channel.pipeline().get("encrypt"));
      }
  
@@ -2250,7 +2250,12 @@ index 01644b3c23487faa38c4743b6099377ba4db8bec..6a485586f7a49c91a2bfca06f8709ae9
 +            public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception {
 +                if (msg instanceof ByteBuf buf) {
 +                    ByteBuf copy = buf.duplicate();
-+                    int id = net.minecraft.network.VarInt.read(copy);
++                    int id = 0;
++                    for (int shift = 0; shift < 35; shift += 7) {
++                        int b = copy.readUnsignedByte();
++                        id |= (b & 0x7f) << shift;
++                        if ((b & 0x80) == 0) break;
++                    }
 +                    net.minecraft.network.protocol.Packet<?> packet = VirtualChannelManager.getClientboundProtocol().codec().decode(buf.duplicate());
 +                    if (packet instanceof net.minecraft.network.protocol.game.ClientboundSystemChatPacket chat) {
 +                        packetId.set(id);
