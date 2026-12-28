@@ -1,0 +1,40 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Prepare pinned sources
+        run: ./run.sh setup
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            pumpkin
+            patchbukkit/rust
+      - name: Build Pumpkin and PatchBukkit
+        run: ./run.sh build
+      - name: Run tests and validate the Pumpkin WIT API
+        run: ./run.sh test
+      - name: Upload PatchBukkit artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: patchbukkit-linux
+          path: |
+            patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar
+            patchbukkit/rust/target/debug/libpatchbukkit.so
+          if-no-files-found: error

@@ -1,0 +1,6 @@
+/run/
+/target/
+
+# Upstream sources are fetched at pinned revisions and patched by run.sh.
+/pumpkin/
+/patchbukkit/

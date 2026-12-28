@@ -1,0 +1,4001 @@
+diff --git a/build.sh b/build.sh
+index 1415afc3e265a0b9786b4251d7c8b8e0960b1170..ee358df95f01b0ef7dea32ed82e7f5694043ef9d 100755
+--- a/build.sh
++++ b/build.sh
+@@ -16,9 +16,24 @@ for arg in "$@"; do
+     fi
+ done
+ 
+-if [ -d "$DIR/../Pumpkin/plugins" ]; then
+-    cp --remove-destination -v "$DIR/rust/target/$TARGET_DIR/libpatchbukkit.so" "$DIR/../Pumpkin/plugins/libpatchbukkit.so"
+-    if [ -d "$DIR/../Pumpkin/plugins/data/patchbukkit/jassets" ]; then
+-        cp --remove-destination -v "$DIR/java/patchbukkit/build/libs/patchbukkit.jar" "$DIR/../Pumpkin/plugins/data/patchbukkit/jassets/patchbukkit.jar"
++PUMPKIN_DIR="$DIR/../pumpkin"
++if [ ! -d "$PUMPKIN_DIR" ] && [ -d "$DIR/../Pumpkin" ]; then
++    PUMPKIN_DIR="$DIR/../Pumpkin"
++fi
++case "$(uname -s)" in
++    Darwin*) LIBRARY=libpatchbukkit.dylib ;;
++    MINGW*|MSYS*|CYGWIN*) LIBRARY=patchbukkit.dll ;;
++    *) LIBRARY=libpatchbukkit.so ;;
++esac
++copy_artifact() {
++    cp -v "$1" "$2.tmp"
++    mv -f "$2.tmp" "$2"
++}
++if [ -d "$PUMPKIN_DIR/plugins" ]; then
++    copy_artifact "$DIR/rust/target/$TARGET_DIR/$LIBRARY" "$PUMPKIN_DIR/plugins/$LIBRARY"
++    if [ -d "$PUMPKIN_DIR/patchbukkit/jassets" ]; then
++        copy_artifact "$DIR/java/patchbukkit/build/libs/patchbukkit.jar" "$PUMPKIN_DIR/patchbukkit/jassets/patchbukkit.jar"
++    elif [ -d "$PUMPKIN_DIR/plugins/data/patchbukkit/jassets" ]; then
++        copy_artifact "$DIR/java/patchbukkit/build/libs/patchbukkit.jar" "$PUMPKIN_DIR/plugins/data/patchbukkit/jassets/patchbukkit.jar"
+     fi
+ fi
+diff --git a/java/patchbukkit-test-plugin/build.gradle.kts b/java/patchbukkit-test-plugin/build.gradle.kts
+index b1eb90e591df504338e913b915d5514a5b42b175..38a1d7aac0a7d93d482ca5cb98f864a6c8e427d6 100644
+--- a/java/patchbukkit-test-plugin/build.gradle.kts
++++ b/java/patchbukkit-test-plugin/build.gradle.kts
+@@ -11,7 +11,7 @@ repositories {
+ 
+ dependencies {
+     compileOnly(project(":patchbukkit"))
+-    compileOnly("io.papermc.paper:paper-api:26.3.build.205-stable")
++    compileOnly("io.papermc.paper:paper-api:26.4.1.build.91-stable")
+ }
+ 
+ java {
+diff --git a/java/patchbukkit-test-plugin/src/main/resources/plugin.yml b/java/patchbukkit-test-plugin/src/main/resources/plugin.yml
+index 276548565400b529e48d6c6726724cc0018791ef..078a11720bfe350151e311883eeb27a7c2dc47ae 100644
+--- a/java/patchbukkit-test-plugin/src/main/resources/plugin.yml
++++ b/java/patchbukkit-test-plugin/src/main/resources/plugin.yml
+@@ -1,7 +1,7 @@
+ name: PatchBukkitTest
+ version: "1.0.0"
+ main: org.patchbukkit.testplugin.PatchBukkitTestPlugin
+-api-version: "26.3"
++api-version: "26.4"
+ description: Conformance test plugin for PatchBukkit API surface
+ commands:
+   pbtest:
+diff --git a/java/patchbukkit/build.gradle.kts b/java/patchbukkit/build.gradle.kts
+index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..1a0a4b6a9c1b16e034e59b36966dd8633d7af747 100644
+--- a/java/patchbukkit/build.gradle.kts
++++ b/java/patchbukkit/build.gradle.kts
+@@ -47,7 +47,7 @@ repositories {
+ }
+ 
+ dependencies {
+-    paperweight.paperDevBundle("26.3.build.205-stable")
++    paperweight.paperDevBundle("26.4.1.build.91-stable")
+ 
+     // Shipped by the Paper server's libraries/ at runtime: compile against them,
+     // but don't bundle them, so plugins see the exact versions Paper uses.
+@@ -114,6 +114,7 @@ tasks.withType<JavaCompile> {
+ }
+ 
+ tasks.named<Jar>("jar") {
++    archiveFileName.set("patchbukkit.jar")
+     isZip64 = true
+     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+     manifest {
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..beb3f96357a0830c53ece8d344fb56cb4a242272
+--- /dev/null
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
+@@ -0,0 +1,693 @@
++package org.patchbukkit.bootstrap;
++
++import java.util.HashMap;
++import java.util.Map;
++import java.util.List;
++import java.util.ArrayList;
++import java.util.AbstractList;
++import java.util.IdentityHashMap;
++import java.lang.ref.WeakReference;
++import java.util.Collection;
++import java.util.Set;
++import java.lang.reflect.Method;
++import java.util.function.Consumer;
++import java.util.function.Predicate;
++import java.util.Random;
++import java.util.UUID;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.logging.Level;
++import java.util.logging.Logger;
++import net.minecraft.util.Mth;
++import net.minecraft.world.level.block.Blocks;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.levelgen.LegacyRandomSource;
++import org.bukkit.block.Block;
++import net.minecraft.world.level.levelgen.WorldgenRandom;
++import org.bukkit.HeightMap;
++import org.bukkit.Material;
++import org.bukkit.World;
++import org.bukkit.Location;
++import org.bukkit.TreeType;
++import org.bukkit.NamespacedKey;
++import org.bukkit.FeatureFlag;
++import org.bukkit.util.BoundingBox;
++import org.bukkit.entity.Entity;
++import org.bukkit.entity.EntityType;
++import org.bukkit.entity.LivingEntity;
++import org.bukkit.event.entity.CreatureSpawnEvent;
++import io.papermc.paper.world.MoonPhase;
++import org.bukkit.block.Biome;
++import org.bukkit.block.data.BlockData;
++import org.bukkit.craftbukkit.block.data.CraftBlockData;
++import org.bukkit.craftbukkit.util.CraftMagicNumbers;
++import org.bukkit.craftbukkit.util.RandomSourceWrapper;
++import org.bukkit.generator.BiomeParameterPoint;
++import org.bukkit.generator.BiomeProvider;
++import org.bukkit.generator.ChunkGenerator;
++import org.bukkit.generator.WorldInfo;
++import org.bukkit.generator.BlockPopulator;
++import org.bukkit.generator.LimitedRegion;
++import org.bukkit.material.MaterialData;
++import org.patchbukkit.bridge.BridgeUtils;
++import org.patchbukkit.bridge.NativeFastPathFfi;
++import patchbukkit.bridge.NativeBridgeFfi;
++import patchbukkit.world.ConfigureWorldGeneratorRequest;
++import patchbukkit.world.GeneratorBiomeChange;
++import patchbukkit.world.GeneratorBlockChange;
++import patchbukkit.world.GeneratorBlockEntity;
++import patchbukkit.world.GeneratorRequest;
++import patchbukkit.world.GeneratorResponse;
++
++/** Runs Paper's Bukkit generation callbacks on Pumpkin's custom generation phases. */
++public final class GeneratorBridge {
++    private static final Logger LOGGER = Logger.getLogger("PatchBukkit");
++    private static final Map<UUID, Registration> WORLDS = new ConcurrentHashMap<>();
++    private static final Map<List<BlockPopulator>, PopulatorList> POPULATORS = new IdentityHashMap<>();
++    private static final BiomeParameterPoint EMPTY_PARAMETERS = new Parameters(0, 0, 0, 0, 0, 0);
++    private static final Method LEGACY_SECTIONS = legacySectionsMethod();
++
++    private record Registration(World world, ChunkGenerator generator, BiomeProvider provider, AtomicBoolean newApi, List<BlockPopulator> defaults) {}
++    private record Parameters(double temperature, double humidity, double continentalness, double erosion, double depth, double weirdness) implements BiomeParameterPoint {
++        @Override public double getTemperature() { return temperature; }
++        @Override public double getHumidity() { return humidity; }
++        @Override public double getContinentalness() { return continentalness; }
++        @Override public double getErosion() { return erosion; }
++        @Override public double getDepth() { return depth; }
++        @Override public double getWeirdness() { return weirdness; }
++    }
++
++    private GeneratorBridge() {}
++
++    public static void patch() {
++        BridgePatcher.register(org.bukkit.craftbukkit.CraftWorld.class, "GeneratorBridge", builder -> builder
++            .visit(net.bytebuddy.asm.Advice.to(PopulatorsAdvice.class).on(
++                net.bytebuddy.matcher.ElementMatchers.named("getPopulators").and(net.bytebuddy.matcher.ElementMatchers.takesNoArguments())
++            )));
++    }
++
++    public static final class PopulatorsAdvice {
++        @net.bytebuddy.asm.Advice.OnMethodExit
++        public static void onExit(@net.bytebuddy.asm.Advice.This World world, @net.bytebuddy.asm.Advice.Return(readOnly = false) List<BlockPopulator> populators) {
++            populators = wrap(world, populators);
++        }
++    }
++
++    private static List<BlockPopulator> wrap(World world, List<BlockPopulator> list) {
++        if (world == null || list == null || list instanceof PopulatorList) return list;
++        synchronized (POPULATORS) {
++            return POPULATORS.computeIfAbsent(list, original -> new PopulatorList(world, original));
++        }
++    }
++
++    private static final class PopulatorList extends AbstractList<BlockPopulator> {
++        private final List<BlockPopulator> delegate;
++        private final WeakReference<World> world;
++
++        PopulatorList(World world, List<BlockPopulator> delegate) {
++            this.world = new WeakReference<>(world);
++            this.delegate = delegate;
++        }
++
++        private void changed() {
++            World current = world.get();
++            if (current == null) return;
++            Registration registration = WORLDS.get(current.getUID());
++            ChunkGenerator generator = current.getGenerator();
++            BiomeProvider provider = current.getBiomeProvider();
++            if (registration != null) {
++                if (generator == null) generator = registration.generator;
++                if (provider == null) provider = registration.provider;
++            }
++            configure(current, generator, provider);
++        }
++
++        @Override public int size() { synchronized (delegate) { return delegate.size(); } }
++        @Override public BlockPopulator get(int index) { synchronized (delegate) { return delegate.get(index); } }
++        @Override public void add(int index, BlockPopulator value) { synchronized (delegate) { delegate.add(index, value); modCount++; } changed(); }
++        @Override public BlockPopulator set(int index, BlockPopulator value) { BlockPopulator old; synchronized (delegate) { old = delegate.set(index, value); } changed(); return old; }
++        @Override public BlockPopulator remove(int index) { BlockPopulator old; synchronized (delegate) { old = delegate.remove(index); modCount++; } changed(); return old; }
++        @Override public boolean addAll(int index, Collection<? extends BlockPopulator> values) { boolean changed; synchronized (delegate) { changed = delegate.addAll(index, values); if (changed) modCount++; } if (changed) changed(); return changed; }
++        @Override public void clear() { synchronized (delegate) { if (delegate.isEmpty()) return; delegate.clear(); modCount++; } changed(); }
++        private List<BlockPopulator> snapshot() { synchronized (delegate) { return new ArrayList<>(delegate); } }
++    }
++
++    private static List<BlockPopulator> snapshot(List<BlockPopulator> list) {
++        return list instanceof PopulatorList wrapper ? wrapper.snapshot() : new ArrayList<>(list);
++    }
++
++    public static void alignUuid(UUID oldUuid, UUID newUuid) {
++        if (oldUuid == null || newUuid == null || oldUuid.equals(newUuid)) return;
++        Registration registration = WORLDS.remove(oldUuid);
++        if (registration != null) WORLDS.putIfAbsent(newUuid, registration);
++    }
++
++    public static void configure(World world, ChunkGenerator generator, BiomeProvider provider) {
++        if (world == null) return;
++        if (provider == null && generator != null) provider = generator.getDefaultBiomeProvider(world);
++        List<BlockPopulator> worldPopulators = world.getPopulators();
++        List<BlockPopulator> defaults = generator != null && world.getGenerator() == null ? new ArrayList<>(generator.getDefaultPopulators(world)) : List.of();
++        boolean hasPopulators = !defaults.isEmpty() || !worldPopulators.isEmpty();
++        if (generator == null && provider == null && !hasPopulators) {
++            if (WORLDS.remove(world.getUID()) == null) return;
++        } else {
++            WORLDS.compute(world.getUID(), (uuid, previous) -> new Registration(world, generator, provider,
++                previous != null && previous.generator == generator ? previous.newApi : new AtomicBoolean(false), defaults));
++        }
++        if (NativeFastPathFfi.isInitialized()) {
++            try {
++                NativeBridgeFfi.configureWorldGenerator(ConfigureWorldGeneratorRequest.newBuilder()
++                    .setWorldUuid(BridgeUtils.convertUuid(world.getUID()))
++                    .setHasGenerator(generator != null).setHasBiomeProvider(provider != null)
++                    .setHasPopulators(hasPopulators)
++                    .build());
++            } catch (Throwable t) {
++                LOGGER.log(Level.WARNING, "Could not configure Pumpkin generator for world " + world.getName(), t);
++            }
++        }
++    }
++
++    public static void forget(UUID uuid) {
++        if (uuid != null) {
++            WORLDS.remove(uuid);
++            synchronized (POPULATORS) {
++                POPULATORS.values().removeIf(list -> {
++                    World world = list.world.get();
++                    return world == null || uuid.equals(world.getUID());
++                });
++            }
++        }
++    }
++
++    /** JNI entry point. Plugin callbacks run as asynchronous work. */
++    public static byte[] generate(byte[] payload) {
++        try {
++            GeneratorRequest request = GeneratorRequest.parseFrom(payload);
++            UUID uuid = UUID.fromString(request.getWorldUuid().getValue());
++            Registration registration = WORLDS.get(uuid);
++            if (registration == null) return GeneratorResponse.getDefaultInstance().toByteArray();
++            Boolean prev = HeadlessPaperServer.enterAsyncThread();
++            try {
++                return generate(request, registration).toByteArray();
++            } finally {
++                HeadlessPaperServer.restoreThreadState(prev);
++            }
++        } catch (Throwable t) {
++            LOGGER.log(Level.WARNING, "Bukkit world generation failed", t);
++            return GeneratorResponse.getDefaultInstance().toByteArray();
++        }
++    }
++
++    private static GeneratorResponse generate(GeneratorRequest request, Registration registration) {
++        GeneratorResponse.Builder response = GeneratorResponse.newBuilder();
++        World world = registration.world;
++        if (request.getPhase() >= 100) {
++            ChunkGenerator generator = registration.generator;
++            if (generator == null) return response.setRunVanilla(true).build();
++            int x = request.getChunkX();
++            int z = request.getChunkZ();
++            long seed = world.getSeed();
++            boolean value = switch (request.getPhase()) {
++                case 101 -> generator.shouldGenerateNoise(world, flagRandom(seed, x, z, "should-noise"), x, z);
++                case 102 -> generator.shouldGenerateSurface(world, flagRandom(seed, x, z, "should-surface"), x, z);
++                case 103 -> generator.shouldGenerateCaves(world, flagRandom(seed, x, z, "should-caves"), x, z);
++                case 104 -> generator.shouldGenerateDecorations(world, flagRandom(seed, x, z, "should-decoration"), x, z);
++                case 105 -> generator.shouldGenerateStructures(world, flagRandom(seed, x, z, "should-structures"), x, z);
++                case 106 -> generator.shouldGenerateMobs(world, flagRandom(seed, x, z, "should-mobs"), x, z);
++                default -> false;
++            };
++            return response.setRunVanilla(value).build();
++        }
++        if (request.getPhase() == 0) {
++            if (registration.provider != null) {
++                int height = request.getHeight();
++                for (int y = 0; y < height / 4; y++) for (int z = 0; z < 4; z++) for (int x = 0; x < 4; x++) {
++                    int blockX = (request.getChunkX() << 4) + (x << 2);
++                    int blockY = request.getMinY() + (y << 2);
++                    int blockZ = (request.getChunkZ() << 4) + (z << 2);
++                    Biome biome = registration.provider.getBiome(world, blockX, blockY, blockZ, parameters(request, x, y, z));
++                    if (biome == null || biome == Biome.CUSTOM) biome = Biome.PLAINS;
++                    response.addBiomes(biome.getKey().toString());
++                }
++            }
++            return response.build();
++        }
++        if (registration.generator == null && request.getPhase() != 4) return response.build();
++        Data data = new Data(request, registration.provider, world);
++        Region region = request.getPhase() == 4 ? new Region(data, world) : null;
++        Random random = random(world.getSeed(), request.getChunkX(), request.getChunkZ(), request.getPhase());
++        switch (request.getPhase()) {
++            case 1 -> registration.generator.generateNoise(world, random, request.getChunkX(), request.getChunkZ(), data);
++            case 2 -> {
++                registration.generator.generateSurface(world, random, request.getChunkX(), request.getChunkZ(), data);
++                registration.generator.generateBedrock(world, random(world.getSeed(), request.getChunkX(), request.getChunkZ(), 2), request.getChunkX(), request.getChunkZ(), data);
++                if (!registration.newApi.get()) {
++                    Random legacy = new Random((long) request.getChunkX() * 341873128712L + (long) request.getChunkZ() * 132897987541L);
++                    ChunkGenerator.ChunkData generated;
++                    try {
++                        if (registration.generator.isParallelCapable()) generated = registration.generator.generateChunkData(world, legacy, request.getChunkX(), request.getChunkZ(), data.biomeGrid());
++                        else synchronized (registration.generator) { generated = registration.generator.generateChunkData(world, legacy, request.getChunkX(), request.getChunkZ(), data.biomeGrid()); }
++                    } catch (UnsupportedOperationException unsupported) {
++                        registration.newApi.set(true);
++                        break;
++                    }
++                    if (!(generated instanceof org.bukkit.craftbukkit.generator.OldCraftChunkData old)) {
++                        throw new IllegalArgumentException("Plugins must use createChunkData(World) rather than implementing ChunkData: " + generated);
++                    }
++                    data.copyLegacy(old);
++                }
++            }
++            case 3 -> registration.generator.generateCaves(world, random, request.getChunkX(), request.getChunkZ(), data);
++            case 4 -> {
++                List<BlockPopulator> populators = new ArrayList<>(registration.defaults);
++                for (BlockPopulator populator : snapshot(world.getPopulators())) if (!populators.contains(populator)) populators.add(populator);
++                for (BlockPopulator populator : populators) {
++                    try { populator.populate(world, random(world.getSeed(), request.getChunkX(), request.getChunkZ(), 4), request.getChunkX(), request.getChunkZ(), region); }
++                    catch (Throwable t) { LOGGER.log(Level.WARNING, "Bukkit block populator failed in " + world.getName(), t); }
++                }
++            }
++            default -> { return response.build(); }
++        }
++        for (int i = 0; i < data.states.length; i++) {
++            if (data.states[i] != data.original[i]) {
++                response.addBlocks(GeneratorBlockChange.newBuilder().setIndex(i)
++                    .setState(WorldBridge.serializeBlockState(data.states[i])).build());
++            }
++        }
++        for (Map.Entry<Integer, Biome> biome : data.biomes.entrySet()) {
++            if (biome.getValue() != null && biome.getValue() != Biome.CUSTOM) response.addBiomeChanges(GeneratorBiomeChange.newBuilder().setIndex(biome.getKey()).setBiome(biome.getValue().getKey().toString()).build());
++        }
++        if (region != null) region.writeEntities(response);
++        if (request.getPhase() == 4) for (Map.Entry<Long, Data> entry : data.neighbors.entrySet()) {
++            Data neighbor = entry.getValue();
++            int dx = (int) (entry.getKey() >> 32);
++            int dz = entry.getKey().intValue();
++            for (int i = 0; i < neighbor.states.length; i++) if (neighbor.states[i] != neighbor.original[i]) {
++                response.addBlocks(GeneratorBlockChange.newBuilder().setIndex(i).setChunkX(dx).setChunkZ(dz)
++                    .setState(WorldBridge.serializeBlockState(neighbor.states[i])).build());
++            }
++            for (Map.Entry<Integer, Biome> biome : neighbor.biomes.entrySet()) if (biome.getValue() != null && biome.getValue() != Biome.CUSTOM) {
++                response.addBiomeChanges(GeneratorBiomeChange.newBuilder().setIndex(biome.getKey()).setChunkX(dx).setChunkZ(dz).setBiome(biome.getValue().getKey().toString()).build());
++            }
++        }
++        return response.build();
++    }
++
++    private static Random random(long seed, int x, int z, int phase) {
++        WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(0));
++        if (phase == 3) random.setDecorationSeed(seed, 0, 0);
++        else if (phase == 4) random.setDecorationSeed(seed, x, z);
++        else random.setLargeFeatureWithSalt(0, x, z, 0);
++        return new RandomSourceWrapper.RandomWrapper(random);
++    }
++
++    private static Random flagRandom(long seed, int x, int z, String flag) {
++        WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(0));
++        random.setSeed(Mth.getSeed(x, flag.hashCode(), z) ^ seed);
++        return new RandomSourceWrapper.RandomWrapper(random);
++    }
++
++    private static BiomeParameterPoint parameters(GeneratorRequest request, int x, int y, int z) {
++        int offset = (y * 16 + z * 4 + x) * 6;
++        if (offset < 0 || offset + 6 > request.getParametersCount()) return EMPTY_PARAMETERS;
++        return new Parameters(request.getParameters(offset), request.getParameters(offset + 1), request.getParameters(offset + 2), request.getParameters(offset + 3), request.getParameters(offset + 4), request.getParameters(offset + 5));
++    }
++
++    private static Method legacySectionsMethod() {
++        try {
++            Method method = org.bukkit.craftbukkit.generator.OldCraftChunkData.class.getDeclaredMethod("getRawChunkData");
++            method.setAccessible(true);
++            return method;
++        } catch (ReflectiveOperationException error) {
++            throw new ExceptionInInitializerError(error);
++        }
++    }
++
++    private static Biome biome(String key) {
++        if (key == null || key.isEmpty()) return Biome.PLAINS;
++        try {
++            Biome biome = org.bukkit.Registry.BIOME.get(org.bukkit.NamespacedKey.fromString(key));
++            return biome == null || biome == Biome.CUSTOM ? Biome.PLAINS : biome;
++        } catch (IllegalArgumentException ignored) { return Biome.PLAINS; }
++    }
++
++    private static final class Data implements ChunkGenerator.ChunkData {
++        private final int minY;
++        private final int height;
++        private final int chunkX;
++        private final int chunkZ;
++        private final WorldInfo world;
++        private final BiomeProvider provider;
++        private final GeneratorRequest request;
++        private final BlockState[] states;
++        private final BlockState[] original;
++        private final Map<Integer, Biome> biomes = new HashMap<>();
++        private final Map<Long, Data> neighbors = new HashMap<>();
++
++        Data(GeneratorRequest request, BiomeProvider provider, World world) {
++            this.minY = request.getMinY();
++            this.height = request.getHeight();
++            this.chunkX = request.getChunkX();
++            this.chunkZ = request.getChunkZ();
++            this.world = world;
++            this.provider = provider;
++            this.request = request;
++            this.states = new BlockState[height * 256];
++            this.original = new BlockState[states.length];
++            Map<Integer, BlockState> palette = new HashMap<>();
++            for (patchbukkit.world.GeneratorState state : request.getPaletteList()) palette.put(state.getId(), WorldBridge.parseBlockState(state.getState()));
++            byte[] bytes = request.getStates().toByteArray();
++            for (int i = 0; i < states.length; i++) {
++                int offset = i * 2;
++                int id = offset + 1 < bytes.length ? ((bytes[offset] & 255) << 8) | (bytes[offset + 1] & 255) : 0;
++                BlockState state = palette.getOrDefault(id, Blocks.AIR.defaultBlockState());
++                states[i] = state;
++                original[i] = state;
++            }
++            if (request.getPhase() == 4) for (patchbukkit.world.GeneratorNeighbor neighbor : request.getNeighborsList()) {
++                neighbors.put(key(neighbor.getChunkX(), neighbor.getChunkZ()), new Data(request, neighbor, provider, world, palette));
++            }
++        }
++
++        private Data(GeneratorRequest request, patchbukkit.world.GeneratorNeighbor neighbor, BiomeProvider provider, World world, Map<Integer, BlockState> palette) {
++            this.minY = request.getMinY(); this.height = request.getHeight(); this.chunkX = request.getChunkX() + neighbor.getChunkX(); this.chunkZ = request.getChunkZ() + neighbor.getChunkZ();
++            this.world = world; this.provider = provider;
++            this.request = request.toBuilder().clearBiomes().addAllBiomes(neighbor.getBiomesList()).build();
++            this.states = new BlockState[height * 256]; this.original = new BlockState[states.length];
++            byte[] bytes = neighbor.getStates().toByteArray();
++            for (int i = 0; i < states.length; i++) {
++                int offset = i * 2;
++                int id = offset + 1 < bytes.length ? ((bytes[offset] & 255) << 8) | (bytes[offset + 1] & 255) : 0;
++                BlockState state = palette.getOrDefault(id, Blocks.AIR.defaultBlockState());
++                states[i] = state; original[i] = state;
++            }
++        }
++
++        private static long key(int x, int z) { return ((long) x << 32) | (z & 0xffffffffL); }
++
++        private int index(int x, int y, int z) {
++            if (x < 0 || x >= 16 || z < 0 || z >= 16 || y < minY || y >= minY + height) return -1;
++            return (y - minY) * 256 + z * 16 + x;
++        }
++
++        private Data at(int x, int z) {
++            int dx = (x >> 4) - chunkX;
++            int dz = (z >> 4) - chunkZ;
++            return dx == 0 && dz == 0 ? this : neighbors.get(key(dx, dz));
++        }
++
++        private BlockState state(int x, int y, int z) {
++            int i = index(x, y, z);
++            return i < 0 ? Blocks.AIR.defaultBlockState() : states[i];
++        }
++
++        private void copyLegacy(org.bukkit.craftbukkit.generator.OldCraftChunkData generated) {
++            try {
++                net.minecraft.world.level.chunk.LevelChunkSection[] sections = (net.minecraft.world.level.chunk.LevelChunkSection[]) LEGACY_SECTIONS.invoke(generated);
++                int count = Math.min((height + 15) / 16, sections.length);
++                for (int section = 0; section < count; section++) {
++                    if (sections[section] == null) continue;
++                    for (int y = section * 16; y < Math.min(height, (section + 1) * 16); y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
++                        state(x, minY + y, z, generated.getBlockState(x, minY + y, z));
++                    }
++                }
++            } catch (ReflectiveOperationException error) {
++                throw new IllegalStateException("Could not read legacy Paper chunk sections", error);
++            }
++        }
++
++        private int biomeIndex(int x, int y, int z) {
++            return index(x & ~3, minY + ((y - minY) & ~3), z & ~3);
++        }
++
++        private void setBiome(int x, int y, int z, Biome biome) {
++            if (biome == null || biome == Biome.CUSTOM) throw new IllegalArgumentException("Cannot set the biome to " + biome);
++            int i = biomeIndex(x & 15, Math.clamp(y, minY, minY + height - 1), z & 15);
++            if (i >= 0) biomes.put(i, biome);
++        }
++
++        @SuppressWarnings("deprecation")
++        private ChunkGenerator.BiomeGrid biomeGrid() {
++            return new ChunkGenerator.BiomeGrid() {
++                @Override public Biome getBiome(int x, int z) { return getBiome(x, 0, z); }
++                @Override public Biome getBiome(int x, int y, int z) { return Data.this.getBiome(x, y, z); }
++                @Override public void setBiome(int x, int z, Biome biome) { if (biome == null || biome == Biome.CUSTOM) throw new IllegalArgumentException("Cannot set the biome to " + biome); for (int y = minY; y < minY + height; y++) setBiome(x, y, z, biome); }
++                @Override public void setBiome(int x, int y, int z, Biome biome) { Data.this.setBiome(x, y, z, biome); }
++            };
++        }
++
++        private void state(int x, int y, int z, BlockState state) {
++            int i = index(x, y, z);
++            if (i >= 0 && state != null) states[i] = state;
++        }
++
++        @Override public int getMinHeight() { return minY; }
++        @Override public int getMaxHeight() { return minY + height; }
++        @Override public Biome getBiome(int x, int y, int z) {
++            x &= 15;
++            z &= 15;
++            y = Math.clamp(y, minY, minY + height - 1);
++            int i = biomeIndex(x, y, z);
++            if (i >= 0 && biomes.containsKey(i)) return biomes.get(i);
++            int quart = ((y - minY) / 4) * 16 + (z / 4) * 4 + x / 4;
++            if (quart < request.getBiomesCount()) return biome(request.getBiomes(quart));
++            if (provider == null) return Biome.PLAINS;
++            Biome biome = provider.getBiome(world, (chunkX << 4) + x, y, (chunkZ << 4) + z, parameters(request, x / 4, (y - minY) / 4, z / 4));
++            return biome == null || biome == Biome.CUSTOM ? Biome.PLAINS : biome;
++        }
++        @Override public void setBlock(int x, int y, int z, Material material) { state(x, y, z, ((CraftBlockData) material.createBlockData()).getState()); }
++        @Override @Deprecated public void setBlock(int x, int y, int z, MaterialData material) { state(x, y, z, CraftMagicNumbers.getBlock(material)); }
++        @Override public void setBlock(int x, int y, int z, BlockData data) { state(x, y, z, ((CraftBlockData) data).getState()); }
++        @Override public void setRegion(int x1, int y1, int z1, int x2, int y2, int z2, Material material) { region(x1, y1, z1, x2, y2, z2, ((CraftBlockData) material.createBlockData()).getState()); }
++        @Override @Deprecated public void setRegion(int x1, int y1, int z1, int x2, int y2, int z2, MaterialData material) { region(x1, y1, z1, x2, y2, z2, CraftMagicNumbers.getBlock(material)); }
++        @Override public void setRegion(int x1, int y1, int z1, int x2, int y2, int z2, BlockData data) { region(x1, y1, z1, x2, y2, z2, ((CraftBlockData) data).getState()); }
++        private void region(int x1, int y1, int z1, int x2, int y2, int z2, BlockState state) {
++            for (int y = Math.max(y1, minY); y < Math.min(y2, minY + height); y++)
++                for (int z = Math.max(z1, 0); z < Math.min(z2, 16); z++)
++                    for (int x = Math.max(x1, 0); x < Math.min(x2, 16); x++) state(x, y, z, state);
++        }
++        @Override public Material getType(int x, int y, int z) { return state(x, y, z).getBukkitMaterial(); }
++        @Override @Deprecated public MaterialData getTypeAndData(int x, int y, int z) { return CraftMagicNumbers.getMaterial(state(x, y, z)); }
++        @Override public BlockData getBlockData(int x, int y, int z) { return state(x, y, z).asBlockData(); }
++        @Override @Deprecated public byte getData(int x, int y, int z) { return CraftMagicNumbers.toLegacyData(state(x, y, z)); }
++        @Override public int getHeight(HeightMap heightMap, int x, int z) {
++            if (heightMap == null) throw new IllegalArgumentException("heightMap cannot be null");
++            if (x < 0 || x >= 16 || z < 0 || z >= 16) throw new IllegalArgumentException("Cannot get height outside of a chunks bounds, must be between 0 and 15, got x: " + x + ", z: " + z);
++            for (int y = minY + height - 1; y >= minY; y--) {
++                BlockState state = state(x, y, z);
++                if (state.isAir()) continue;
++                if (heightMap == HeightMap.OCEAN_FLOOR || heightMap == HeightMap.OCEAN_FLOOR_WG) {
++                    if (state.is(net.minecraft.tags.BlockTags.BLOCKS_MOTION)) return y + 1;
++                    continue;
++                }
++                if (heightMap == HeightMap.MOTION_BLOCKING || heightMap == HeightMap.MOTION_BLOCKING_NO_LEAVES) {
++                    if (heightMap == HeightMap.MOTION_BLOCKING_NO_LEAVES && state.is(net.minecraft.tags.BlockTags.LEAVES)) continue;
++                    if (!state.getFluidState().isEmpty() || state.is(net.minecraft.tags.BlockTags.BLOCKS_MOTION)) return y + 1;
++                    continue;
++                }
++                return y + 1;
++            }
++            return minY;
++        }
++    }
++
++    private static final class Region implements LimitedRegion {
++        private final Data center;
++        private final World world;
++        private final List<Entity> entities = new ArrayList<>();
++        private final Map<Long, net.minecraft.world.level.block.entity.BlockEntity> tiles = new HashMap<>();
++        private final Map<Long, net.minecraft.nbt.CompoundTag> originals = new HashMap<>();
++        private final Map<Long, net.minecraft.nbt.CompoundTag> tileSnapshots = new HashMap<>();
++        private final Set<Long> tilePositions = new java.util.LinkedHashSet<>();
++        private final Set<Long> dirtyTiles = new java.util.HashSet<>();
++        private final Map<Long, Boolean> ticks = new HashMap<>();
++        private boolean scannedTiles;
++        private final RegionLevel level;
++
++        Region(Data center, World world) {
++            this.center = center; this.world = world; this.level = new RegionLevel(this);
++            for (GeneratorBlockEntity entry : center.request.getBlockEntitiesList()) {
++                if (entry.getNbt().isEmpty() || entry.getX() >= 16 || entry.getZ() >= 16) continue;
++                int x = ((center.chunkX + entry.getChunkX()) << 4) + entry.getX();
++                int z = ((center.chunkZ + entry.getChunkZ()) << 4) + entry.getZ();
++                if (!isInRegion(x, entry.getY(), z)) continue;
++                try (var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(entry.getNbt().toByteArray()))) {
++                    long key = position(x, entry.getY(), z);
++                    originals.put(key, WorldBridge.fromPumpkinBlockEntityNbt(net.minecraft.nbt.NbtIo.read(input)));
++                    tilePositions.add(key);
++                } catch (Exception error) { LOGGER.log(Level.FINE, "Could not read generated block entity NBT", error); }
++            }
++        }
++
++        private static long position(int x, int y, int z) { return ((long) (x & 0x3ffffff) << 38) | ((long) (z & 0x3ffffff) << 12) | (y & 0xfff); }
++        private static int unpackX(long position) { int value = (int) (position >> 38) & 0x3ffffff; return (value << 6) >> 6; }
++        private static int unpackY(long position) { int value = (int) position & 0xfff; return (value << 20) >> 20; }
++        private static int unpackZ(long position) { int value = (int) (position >> 12) & 0x3ffffff; return (value << 6) >> 6; }
++        @Override public int getBuffer() { return 16; }
++        @Override public World getWorld() { return world; }
++        @Override public int getCenterChunkX() { return center.chunkX; }
++        @Override public int getCenterChunkZ() { return center.chunkZ; }
++        @Override public NamespacedKey getKey() { return world.getKey(); }
++        @Override public Set<FeatureFlag> getFeatureFlags() { return world.getFeatureFlags(); }
++        @Override public MoonPhase getMoonPhase() { return world.getMoonPhase(); }
++        @Override public boolean isInRegion(Location location) { return location != null && location.getX() >= (center.chunkX << 4) - 16 && location.getX() < (center.chunkX << 4) + 32 && location.getZ() >= (center.chunkZ << 4) - 16 && location.getZ() < (center.chunkZ << 4) + 32 && location.getY() >= center.minY && location.getY() < center.minY + center.height; }
++        @Override public boolean isInRegion(int x, int y, int z) { return x >= (center.chunkX << 4) - 16 && x < (center.chunkX << 4) + 32 && z >= (center.chunkZ << 4) - 16 && z < (center.chunkZ << 4) + 32 && y >= center.minY && y < center.minY + center.height; }
++        private Data data(int x, int y, int z) { if (!isInRegion(x, y, z)) throw new IllegalArgumentException("Coordinates outside generation region: " + x + "," + y + "," + z); Data data = center.at(x, z); if (data == null) throw new IllegalArgumentException("Neighboring generation chunk unavailable: " + (x >> 4) + "," + (z >> 4)); return data; }
++        private BlockState state(int x, int y, int z) { return data(x, y, z).state(x & 15, y, z & 15); }
++        private net.minecraft.world.level.block.entity.BlockEntity tile(int x, int y, int z) {
++            BlockState state = state(x, y, z);
++            if (!(state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block)) return null;
++            long key = position(x, y, z);
++            net.minecraft.world.level.block.entity.BlockEntity tile = tiles.get(key);
++            if (tile == null || !tile.isValidBlockState(state)) {
++                net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(x, y, z);
++                net.minecraft.nbt.CompoundTag nbt = originals.get(key);
++                if (nbt != null) {
++                    try { tile = net.minecraft.world.level.block.entity.BlockEntity.loadStatic(pos, state, nbt, ((org.bukkit.craftbukkit.CraftWorld) world).getHandle().registryAccess()); }
++                    catch (RuntimeException error) { LOGGER.log(Level.FINE, "Could not restore generated block entity", error); }
++                }
++                if (tile != null && tile.isValidBlockState(state)) tileSnapshots.put(key, tile.saveWithFullMetadata(((org.bukkit.craftbukkit.CraftWorld) world).getHandle().registryAccess()));
++                else tile = block.newBlockEntity(pos, state);
++                if (tile != null) { tiles.put(key, tile); tilePositions.add(key); }
++            } else tile.setBlockState(state);
++            return tile;
++        }
++        private boolean setState(int x, int y, int z, BlockState state) {
++            Data data = data(x, y, z);
++            BlockState old = data.state(x & 15, y, z & 15);
++            if (old == state) return false;
++            data.state(x & 15, y, z & 15, state);
++            if (old.getBlock() != state.getBlock()) {
++                long key = position(x, y, z);
++                tiles.remove(key);
++                tileSnapshots.remove(key);
++                if (old.hasBlockEntity() || state.hasBlockEntity()) dirtyTiles.add(key);
++                if (state.hasBlockEntity()) tilePositions.add(key); else tilePositions.remove(key);
++            }
++            return true;
++        }
++        private void writeEntities(GeneratorResponse.Builder response) {
++            for (long key : dirtyTiles) {
++                int x = unpackX(key), y = unpackY(key), z = unpackZ(key);
++                net.minecraft.world.level.block.entity.BlockEntity tile = tiles.get(key);
++                if (tile == null && state(x, y, z).hasBlockEntity()) tile = tile(x, y, z);
++                GeneratorBlockEntity.Builder entry = GeneratorBlockEntity.newBuilder()
++                    .setChunkX((x >> 4) - center.chunkX).setChunkZ((z >> 4) - center.chunkZ)
++                    .setX(x & 15).setY(y).setZ(z & 15);
++                if (tile != null && tile.isValidBlockState(state(x, y, z))) {
++                    net.minecraft.nbt.CompoundTag nbt = tile.saveWithFullMetadata(((org.bukkit.craftbukkit.CraftWorld) world).getHandle().registryAccess());
++                    if (nbt.equals(tileSnapshots.get(key))) continue;
++                    try (var bytes = new java.io.ByteArrayOutputStream(); var output = new java.io.DataOutputStream(bytes)) {
++                        net.minecraft.nbt.NbtIo.write(WorldBridge.toPumpkinBlockEntityNbt(nbt), output);
++                        entry.setNbt(com.google.protobuf.ByteString.copyFrom(bytes.toByteArray()));
++                    } catch (java.io.IOException error) { LOGGER.log(Level.WARNING, "Could not write generated block entity NBT", error); continue; }
++                } else if (!originals.containsKey(key) || state(x, y, z).hasBlockEntity()) continue;
++                response.addBlockEntities(entry);
++            }
++        }
++        @Override public Biome getBiome(int x, int y, int z) { return data(x, y, z).getBiome(x & 15, y, z & 15); }
++        @Override public Biome getComputedBiome(int x, int y, int z) { return getBiome(x, y, z); }
++        @Override public void setBiome(int x, int y, int z, Biome biome) { data(x, y, z).setBiome(x & 15, y, z & 15, biome); }
++        @Override public BlockData getBlockData(int x, int y, int z) { return state(x, y, z).asBlockData(); }
++        @Override public Material getType(int x, int y, int z) { return state(x, y, z).getBukkitMaterial(); }
++        @Override public void setBlockData(int x, int y, int z, BlockData data) { if (data == null) throw new IllegalArgumentException("Block data cannot be null"); setState(x, y, z, ((CraftBlockData) data).getState()); }
++        @Override public io.papermc.paper.block.fluid.FluidData getFluidData(int x, int y, int z) { return io.papermc.paper.block.fluid.PaperFluidData.createData(state(x, y, z).getFluidState()); }
++        @Override public org.bukkit.block.BlockState getBlockState(int x, int y, int z) {
++            BlockState state = state(x, y, z);
++            org.bukkit.craftbukkit.block.CraftBlockState result = org.bukkit.craftbukkit.block.CraftBlockStates.getBlockState(world, new net.minecraft.core.BlockPos(x, y, z), state, tile(x, y, z));
++            result.setWorldHandle(level);
++            return result;
++        }
++        @Override public List<org.bukkit.block.BlockState> getTileEntities() {
++            List<org.bukkit.block.BlockState> states = new ArrayList<>();
++            if (!scannedTiles) {
++                for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
++                    Data data = dx == 0 && dz == 0 ? center : center.neighbors.get(Data.key(dx, dz));
++                    if (data == null) continue;
++                    for (int y = center.minY; y < center.minY + center.height; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
++                        if (data.state(x, y, z).hasBlockEntity()) tilePositions.add(position((data.chunkX << 4) + x, y, (data.chunkZ << 4) + z));
++                    }
++                }
++                scannedTiles = true;
++            }
++            for (long key : tilePositions) {
++                int x = unpackX(key), y = unpackY(key), z = unpackZ(key);
++                if (state(x, y, z).hasBlockEntity()) states.add(getBlockState(x, y, z));
++            }
++            return states;
++        }
++        @Override public void setBlockState(int x, int y, int z, org.bukkit.block.BlockState state) {
++            data(x, y, z);
++            if (!(state instanceof org.bukkit.craftbukkit.block.CraftBlockEntityState<?> entityState)) throw new IllegalArgumentException("state is not a valid block entity (TileState)");
++            BlockState current = state(x, y, z);
++            if (!state.getBlockData().matches(current.asBlockData())) throw new IllegalArgumentException("BlockData does not match! Expected " + state.getBlockData().getAsString(false) + ", got " + current.asBlockData().getAsString(false));
++            net.minecraft.world.level.block.entity.BlockEntity tile = tile(x, y, z);
++            if (tile != null) {
++                try (var reporter = new net.minecraft.util.ProblemReporter.ScopedCollector(() -> "PatchBukkit GeneratorBridge@" + x + "," + y + "," + z, org.slf4j.LoggerFactory.getLogger(GeneratorBridge.class))) {
++                    tile.loadWithComponents(net.minecraft.world.level.storage.TagValueInput.create(reporter, ((org.bukkit.craftbukkit.CraftWorld) world).getHandle().registryAccess(), entityState.getSnapshotNBT()));
++                    dirtyTiles.add(position(x, y, z));
++                }
++            }
++        }
++        @Override public void scheduleBlockUpdate(int x, int y, int z) { data(x, y, z); ticks.put(position(x, y, z), true); }
++        @Override public void scheduleFluidUpdate(int x, int y, int z) { data(x, y, z); ticks.put(position(x, y, z), false); }
++        @Override public int getHighestBlockYAt(int x, int z) { return getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING); }
++        @Override public int getHighestBlockYAt(Location location) { if (!isInRegion(location)) throw new IllegalArgumentException("Location is not in the region"); return getHighestBlockYAt(location.getBlockX(), location.getBlockZ()); }
++        @Override public int getHighestBlockYAt(int x, int z, HeightMap map) { return data(x, center.minY, z).getHeight(map, x & 15, z & 15); }
++        @Override public int getHighestBlockYAt(Location location, HeightMap map) { if (!isInRegion(location)) throw new IllegalArgumentException("Location is not in the region"); return getHighestBlockYAt(location.getBlockX(), location.getBlockZ(), map); }
++        @Override public List<Entity> getEntities() { return new ArrayList<>(entities); }
++        @Override public List<LivingEntity> getLivingEntities() { List<LivingEntity> result = new ArrayList<>(); for (Entity entity : entities) if (entity instanceof LivingEntity living) result.add(living); return result; }
++        @Override public <T extends Entity> Collection<T> getEntitiesByClass(Class<T> type) { List<T> result = new ArrayList<>(); for (Entity entity : entities) if (type.isInstance(entity)) result.add(type.cast(entity)); return result; }
++        @Override public Collection<Entity> getEntitiesByClasses(Class<?>... types) { List<Entity> result = new ArrayList<>(); for (Entity entity : entities) for (Class<?> type : types) if (type.isInstance(entity)) { result.add(entity); break; } return result; }
++        @Override public <T extends Entity> T createEntity(Location location, Class<T> type) { data(location.getBlockX(), location.getBlockY(), location.getBlockZ()); T entity = world.createEntity(location, type); if (entity instanceof org.bukkit.craftbukkit.entity.CraftEntity craft) craft.getHandle().generation = true; return entity; }
++        @Override public <T extends Entity> T addEntity(T entity) { if (entity == null || entity.isInWorld()) throw new IllegalArgumentException("Entity already added or null"); data(entity.getLocation().getBlockX(), entity.getLocation().getBlockY(), entity.getLocation().getBlockZ()); entities.add(entity); return entity; }
++        @Override public <T extends Entity> T spawn(Location location, Class<T> type, Consumer<? super T> consumer, CreatureSpawnEvent.SpawnReason reason) { return spawn(location, type, true, consumer); }
++        @Override public <T extends Entity> T spawn(Location location, Class<T> type, boolean randomize, Consumer<? super T> consumer) { T entity = createEntity(location, type); if (randomize && entity instanceof org.bukkit.craftbukkit.entity.CraftEntity craft && craft.getHandle() instanceof net.minecraft.world.entity.Mob mob) { net.minecraft.server.level.ServerLevel level = ((org.bukkit.craftbukkit.CraftWorld) world).getHandle(); mob.finalizeSpawn(level, level.getCurrentDifficultyAt(new net.minecraft.core.BlockPos(location.getBlockX(), location.getBlockY(), location.getBlockZ())), net.minecraft.world.entity.EntitySpawnReason.COMMAND, null); } if (consumer != null) consumer.accept(entity); return addEntity(entity); }
++        @Override public Entity spawnEntity(Location location, EntityType type, boolean randomize) { if (type.getEntityClass() == null) throw new IllegalArgumentException("Entity type cannot be spawned: " + type); return spawn(location, type.getEntityClass(), randomize, null); }
++        @Override public boolean lineOfSightExists(Location from, Location to) { if (from == null || to == null || from.getWorld() != to.getWorld() || from.distanceSquared(to) > 16384) return false; double steps = Math.ceil(from.distance(to) * 2); for (int i = 0; i <= steps; i++) { double t = steps == 0 ? 0 : i / steps; int x = (int) Math.floor(from.getX() + (to.getX() - from.getX()) * t), y = (int) Math.floor(from.getY() + (to.getY() - from.getY()) * t), z = (int) Math.floor(from.getZ() + (to.getZ() - from.getZ()) * t); if (isInRegion(x, y, z) && !state(x, y, z).getCollisionShape(((org.bukkit.craftbukkit.CraftWorld) world).getHandle(), new net.minecraft.core.BlockPos(x, y, z)).isEmpty()) return false; } return true; }
++        @Override public boolean hasCollisionsIn(BoundingBox box) { for (int x = (int) Math.floor(box.getMinX()); x < Math.ceil(box.getMaxX()); x++) for (int y = (int) Math.floor(box.getMinY()); y < Math.ceil(box.getMaxY()); y++) for (int z = (int) Math.floor(box.getMinZ()); z < Math.ceil(box.getMaxZ()); z++) if (isInRegion(x, y, z) && !state(x, y, z).getCollisionShape(((org.bukkit.craftbukkit.CraftWorld) world).getHandle(), new net.minecraft.core.BlockPos(x, y, z)).isEmpty()) return true; return false; }
++        @Override public boolean generateTree(Location location, Random random, TreeType type) { return generateTree(location, random, type, (Predicate<? super org.bukkit.block.BlockState>) null); }
++        @Override public boolean generateTree(Location location, Random random, TreeType type, Consumer<? super org.bukkit.block.BlockState> consumer) { return generateTree(location, random, type, consumer == null ? null : state -> { consumer.accept(state); return true; }); }
++        @Override public boolean generateTree(Location location, Random random, TreeType type, Predicate<? super org.bukkit.block.BlockState> predicate) {
++            data(location.getBlockX(), location.getBlockY(), location.getBlockZ());
++            net.minecraft.server.level.ServerLevel level = ((org.bukkit.craftbukkit.CraftWorld) world).getHandle();
++            TreePopulator populator = new TreePopulator(level, this);
++            net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(location.getBlockX(), location.getBlockY(), location.getBlockZ());
++            RandomSourceWrapper source = new RandomSourceWrapper(random);
++            boolean result;
++            if (type == TreeType.CHORUS_PLANT) { net.minecraft.world.level.block.ChorusFlowerBlock.generatePlant(populator, pos, source, 8); result = true; }
++            else { net.minecraft.resources.ResourceKey<net.minecraft.world.level.levelgen.feature.Feature> key = org.bukkit.craftbukkit.CraftTreeType.toFeature(type, false); var holder = populator.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.FEATURE).get(key).orElse(null); result = holder != null && holder.value().place(populator, level.getChunkSource().getGenerator(), source, pos); }
++            for (org.bukkit.block.BlockState snapshot : populator.getSnapshotBlocks()) if (predicate == null || predicate.test(snapshot)) {
++                setBlockData(snapshot.getX(), snapshot.getY(), snapshot.getZ(), snapshot.getBlockData());
++                if (snapshot instanceof org.bukkit.craftbukkit.block.CraftBlockEntityState<?>) setBlockState(snapshot.getX(), snapshot.getY(), snapshot.getZ(), snapshot);
++            }
++            return result;
++        }
++    }
++
++    private static final class RegionLevel extends org.bukkit.craftbukkit.util.DummyLevelAccessor {
++        private final Region region;
++        RegionLevel(Region region) { this.region = region; }
++        @Override public net.minecraft.server.level.ServerLevel getLevel() { return ((org.bukkit.craftbukkit.CraftWorld) region.world).getHandle(); }
++        @Override public net.minecraft.server.level.ServerLevel getMinecraftWorld() { return getLevel(); }
++        @Override public net.minecraft.core.RegistryAccess registryAccess() { return getLevel().registryAccess(); }
++        @Override public BlockState getBlockState(net.minecraft.core.BlockPos pos) { return region.isInRegion(pos.getX(), pos.getY(), pos.getZ()) ? region.state(pos.getX(), pos.getY(), pos.getZ()) : Blocks.AIR.defaultBlockState(); }
++        @Override public net.minecraft.world.level.material.FluidState getFluidState(net.minecraft.core.BlockPos pos) { return getBlockState(pos).getFluidState(); }
++        @Override public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(net.minecraft.core.BlockPos pos) { if (!region.isInRegion(pos.getX(), pos.getY(), pos.getZ())) return null; net.minecraft.world.level.block.entity.BlockEntity tile = region.tile(pos.getX(), pos.getY(), pos.getZ()); if (tile != null) region.dirtyTiles.add(Region.position(pos.getX(), pos.getY(), pos.getZ())); return tile; }
++        @Override public boolean setBlock(net.minecraft.core.BlockPos pos, BlockState state, int flags, int limit) { return region.isInRegion(pos.getX(), pos.getY(), pos.getZ()) && region.setState(pos.getX(), pos.getY(), pos.getZ(), state); }
++        @Override public int getHeight(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) { return region.getHighestBlockYAt(x, z, org.bukkit.craftbukkit.CraftHeightMap.fromNMS(type)); }
++        @Override public int getMinY() { return region.center.minY; }
++        @Override public int getHeight() { return region.center.height; }
++    }
++
++    private static final class TreePopulator extends org.bukkit.craftbukkit.util.BlockStateListPopulator {
++        private final Region region;
++        private final Map<net.minecraft.core.BlockPos, BlockState> writes = new HashMap<>();
++        TreePopulator(net.minecraft.server.level.ServerLevel level, Region region) { super(level); this.region = region; }
++        @Override public BlockState getBlockState(net.minecraft.core.BlockPos pos) { BlockState state = writes.get(pos); return state != null ? state : region.isInRegion(pos.getX(), pos.getY(), pos.getZ()) ? region.state(pos.getX(), pos.getY(), pos.getZ()) : Blocks.AIR.defaultBlockState(); }
++        @Override public net.minecraft.world.level.material.FluidState getFluidState(net.minecraft.core.BlockPos pos) { return getBlockState(pos).getFluidState(); }
++        @Override public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(net.minecraft.core.BlockPos pos) { if (writes.containsKey(pos)) return super.getBlockEntity(pos); return region.isInRegion(pos.getX(), pos.getY(), pos.getZ()) ? region.tile(pos.getX(), pos.getY(), pos.getZ()) : null; }
++        @Override public boolean setBlock(net.minecraft.core.BlockPos pos, BlockState state, int flags, int limit) { if (!region.isInRegion(pos.getX(), pos.getY(), pos.getZ())) return false; boolean result = super.setBlock(pos, state, flags, limit); writes.put(pos.immutable(), state); return result; }
++        @Override public int getHeight(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) { if (!region.isInRegion(x, region.center.minY, z)) return region.center.minY; return region.data(x, region.center.minY, z).getHeight(org.bukkit.craftbukkit.CraftHeightMap.fromNMS(type), x & 15, z & 15); }
++    }
++}
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
+index 51f7b4f1afcf91abafebf276db88fa342a722dc0..0f3d1faa7e2ad6b1e7ad767bf915667d47a6a0ed 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
+@@ -302,6 +302,9 @@ public final class HeadlessPaperServer {
+         setMainThread(Thread.currentThread());
+         patchTickThread();
+         WorldBridge.patch();
++        SectionBridge.patch();
++        GeneratorBridge.patch();
++        JdbcBridge.patch();
+         EntityBridge.patch();
+         PlayerBridge.patch();
+         InventoryBridge.patch();
+@@ -309,6 +312,7 @@ public final class HeadlessPaperServer {
+         EventBridge.patch();
+         CommandBridge.patch();
+         BridgePatcher.applyAll();
++        JdbcBridge.initialize();
+         sanitizeRuntimeEnvironment();
+         root = root.toAbsolutePath();
+         pluginsDir = pluginsDir.toAbsolutePath();
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/JdbcBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/JdbcBridge.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..92cce796f0164e6d31d48693396b2eac081d6efe
+--- /dev/null
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/JdbcBridge.java
+@@ -0,0 +1,85 @@
++package org.patchbukkit.bootstrap;
++
++import java.sql.Driver;
++import java.sql.DriverManager;
++import java.util.Collections;
++import java.util.Enumeration;
++import java.util.HashSet;
++import java.util.ServiceLoader;
++import java.util.Set;
++import java.util.WeakHashMap;
++import java.util.logging.Level;
++import java.util.logging.Logger;
++import net.bytebuddy.asm.Advice;
++import net.bytebuddy.matcher.ElementMatchers;
++import org.bukkit.plugin.java.JavaPlugin;
++
++/** Makes JDBC providers visible before plugin code first calls DriverManager. */
++public final class JdbcBridge {
++    private static final Logger LOGGER = Logger.getLogger("PatchBukkit");
++    private static final Set<Class<?>> INITIALIZED = Collections.newSetFromMap(new WeakHashMap<>());
++
++    private JdbcBridge() {}
++
++    public static void patch() {
++        // Paper calls JavaPlugin.init from the configured loader before ServerPluginProviderStorage invokes onLoad.
++        BridgePatcher.register(JavaPlugin.class, "JdbcBridge", builder -> builder
++            .visit(Advice.to(PluginInitAdvice.class).on(
++                ElementMatchers.named("init").and(ElementMatchers.takesArguments(7))
++            ))
++            .visit(Advice.to(PluginEnableAdvice.class).on(
++                ElementMatchers.named("setEnabled").and(ElementMatchers.takesArguments(boolean.class))
++            )));
++    }
++
++    public static void initialize() {
++        initialize(JdbcBridge.class.getClassLoader());
++    }
++
++    public static void initialize(ClassLoader loader) {
++        if (loader == null) return;
++        Thread thread = Thread.currentThread();
++        ClassLoader previous = thread.getContextClassLoader();
++        try {
++            thread.setContextClassLoader(loader);
++            Set<Class<?>> registered = new HashSet<>();
++            Enumeration<Driver> drivers = DriverManager.getDrivers();
++            while (drivers.hasMoreElements()) registered.add(drivers.nextElement().getClass());
++            synchronized (INITIALIZED) {
++                for (ServiceLoader.Provider<Driver> provider : ServiceLoader.load(Driver.class, loader).stream().toList()) {
++                    Class<? extends Driver> type;
++                    try { type = provider.type(); } catch (RuntimeException | LinkageError error) {
++                        LOGGER.log(Level.FINE, "Could not inspect a JDBC provider", error);
++                        continue;
++                    }
++                    if (INITIALIZED.contains(type)) continue;
++                    try {
++                        Driver driver = provider.get();
++                        if (!registered.contains(type)) DriverManager.registerDriver(driver);
++                        INITIALIZED.add(type);
++                    } catch (RuntimeException | LinkageError | java.sql.SQLException error) {
++                        LOGGER.log(Level.FINE, "Could not initialize JDBC provider " + type.getName(), error);
++                    }
++                }
++            }
++        } catch (SecurityException | java.util.ServiceConfigurationError error) {
++            LOGGER.log(Level.FINE, "Could not discover JDBC providers", error);
++        } finally {
++            thread.setContextClassLoader(previous);
++        }
++    }
++
++    public static final class PluginInitAdvice {
++        @Advice.OnMethodEnter
++        public static void onEnter(@Advice.Argument(4) ClassLoader loader) {
++            initialize(loader);
++        }
++    }
++
++    public static final class PluginEnableAdvice {
++        @Advice.OnMethodEnter
++        public static void onEnter(@Advice.This JavaPlugin plugin, @Advice.Argument(0) boolean enabled) {
++            if (enabled) initialize(plugin.getClass().getClassLoader());
++        }
++    }
++}
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
+index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..20416dffb44ab3f9da9730af60aa4912d0316d1d 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
+@@ -74,7 +74,7 @@ public final class PumpkinDedicatedServer {
+         try {
+             Field field = org.bukkit.craftbukkit.CraftServer.class.getDeclaredField("bukkitVersion");
+             field.setAccessible(true);
+-            field.set(server.server, "26.3-R0.1-SNAPSHOT");
++            field.set(server.server, "26.4.1-R0.1-SNAPSHOT");
+             server.server.minimumAPI = org.bukkit.craftbukkit.util.ApiVersion.FLATTENING;
+         } catch (Throwable ignored) {
+         }
+@@ -169,7 +169,11 @@ public final class PumpkinDedicatedServer {
+         );
+         ServerLevel createdLevel = server.getLevel(dimKey);
+         if (createdLevel != null && createdLevel.getWorld() != null) {
+-            new org.bukkit.event.world.WorldInitEvent(createdLevel.getWorld()).callEvent();
++            org.bukkit.generator.ChunkGenerator generator = createdLevel.getWorld().getGenerator();
++            if (generator == null) generator = server.server.getGenerator(name);
++            org.bukkit.generator.BiomeProvider provider = createdLevel.getWorld().getBiomeProvider();
++            if (provider == null) provider = server.server.getBiomeProvider(name);
++            GeneratorBridge.configure(createdLevel.getWorld(), generator, provider);
+             new org.bukkit.event.world.WorldLoadEvent(createdLevel.getWorld()).callEvent();
+         }
+     }
+@@ -220,11 +224,13 @@ public final class PumpkinDedicatedServer {
+             }
+         }
+ 
++        String overworldName = overworld == null || overworld.res.getName().isEmpty()
++            ? server.settings.getProperties().levelName
++            : overworld.res.getName();
+         if (overworld != null) {
+-            String name = overworld.res.getName().isEmpty() ? server.settings.getProperties().levelName : overworld.res.getName();
+             createPumpkinLevel(
+                 server,
+-                name,
++                overworldName,
+                 overworld.uuid,
+                 World.Environment.NORMAL,
+                 LevelStem.OVERWORLD,
+@@ -266,7 +272,7 @@ public final class PumpkinDedicatedServer {
+                 dimType = overworldType;
+             }
+ 
+-            String name = info.res.getName().isEmpty() ? "world_" + env.name().toLowerCase() : info.res.getName();
++            String name = bukkitWorldName(info.res.getName(), overworldName, env);
+             createPumpkinLevel(
+                 server,
+                 name,
+@@ -291,6 +297,20 @@ public final class PumpkinDedicatedServer {
+         }
+     }
+ 
++    /**
++     * Bukkit name for a Pumpkin dimension other than the overworld. Pumpkin's dimensions share one
++     * level.dat, so they all report the overworld's name, and Bukkit keeps one world per name:
++     * the last one created (the end) would replace the others. Use Paper's names instead.
++     */
++    static String bukkitWorldName(String pumpkinName, String overworldName, World.Environment env) {
++        if (!pumpkinName.isEmpty() && !pumpkinName.equals(overworldName)) return pumpkinName;
++        return switch (env) {
++            case NETHER -> overworldName + "_nether";
++            case THE_END -> overworldName + "_the_end";
++            default -> pumpkinName.isEmpty() ? "world_" + env.name().toLowerCase() : pumpkinName;
++        };
++    }
++
+     private record PumpkinWorldInfo(UUID uuid, GetWorldInfoResponse res) {}
+ 
+     public static void createShadowOverworld(DedicatedServer server) {
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..1960d44c86630988b55445f1022d98ff6ee6eb20
+--- /dev/null
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
+@@ -0,0 +1,132 @@
++package org.patchbukkit.bootstrap;
++
++import com.google.protobuf.ByteString;
++import java.util.Collections;
++import java.util.WeakHashMap;
++import java.util.Map;
++import net.bytebuddy.asm.Advice;
++import net.bytebuddy.matcher.ElementMatchers;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Holder;
++import net.minecraft.resources.ResourceKey;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.biome.Biome;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.chunk.LevelChunk;
++import net.minecraft.world.level.chunk.LevelChunkSection;
++import org.patchbukkit.bridge.BridgeUtils;
++import org.patchbukkit.bridge.NativeFastPathFfi;
++import patchbukkit.bridge.NativeBridgeFfi;
++import patchbukkit.world.ChunkSectionData;
++import patchbukkit.world.GetChunkSectionRequest;
++import patchbukkit.world.SetChunkSectionRequest;
++
++/** Bridges directly accessed NMS section palettes without patching any plugin classes. */
++public final class SectionBridge {
++    private static final Map<LevelChunkSection, SectionRef> SECTIONS = Collections.synchronizedMap(new WeakHashMap<>());
++    private record SectionRef(Level level, int chunkX, int chunkZ, int index) {}
++
++    private SectionBridge() {}
++
++    public static void patch() {
++        BridgePatcher.register(LevelChunkSection.class, "SectionBridge", builder -> builder
++            .visit(Advice.to(GetBlockAdvice.class).on(ElementMatchers.named("getBlockState").and(ElementMatchers.takesArguments(int.class, int.class, int.class))))
++            .visit(Advice.to(SetBlockAdvice.class).on(ElementMatchers.named("setBlockState").and(ElementMatchers.takesArguments(int.class, int.class, int.class, BlockState.class))))
++            .visit(Advice.to(GetBiomeAdvice.class).on(ElementMatchers.named("getBiome").and(ElementMatchers.takesArguments(int.class, int.class, int.class))))
++            .visit(Advice.to(SetBiomeAdvice.class).on(ElementMatchers.named("setBiome").and(ElementMatchers.takesArguments(int.class, int.class, int.class, Holder.class))))
++        );
++    }
++
++    public static void track(LevelChunk chunk, Level level, int x, int z) {
++        if (chunk == null || level == null) return;
++        try {
++            LevelChunkSection[] sections = chunk.getSections();
++            if (sections == null) return;
++            synchronized (SECTIONS) {
++                for (int i = 0; i < sections.length; i++) if (sections[i] != null) {
++                    SECTIONS.put(sections[i], new SectionRef(level, x, z, i));
++                }
++            }
++        } catch (Throwable ignored) {}
++    }
++
++    private static SectionRef ref(LevelChunkSection section) {
++        synchronized (SECTIONS) { return SECTIONS.get(section); }
++    }
++
++    private static BlockPos position(SectionRef ref, int x, int y, int z) {
++        return new BlockPos((ref.chunkX << 4) + x, ref.level.getMinY() + ref.index * 16 + y, (ref.chunkZ << 4) + z);
++    }
++
++    private static int biomeId(Holder<Biome> biome) {
++        if (biome == null || !NativeFastPathFfi.isInitialized()) return -1;
++        ResourceKey<Biome> key = biome.unwrapKey().orElse(null);
++        if (key == null) return -1;
++        try {
++            var result = NativeBridgeFfi.getBiomeId(patchbukkit.world.GetBiomeIdRequest.newBuilder()
++                .setBiome(key.identifier().toString()).build());
++            return result != null && result.getFound() ? result.getId() : -1;
++        } catch (Throwable ignored) { return -1; }
++    }
++
++    private static void setBiome(SectionRef ref, int x, int y, int z, Holder<Biome> biome) {
++        if (ref.level.getWorld() == null || !NativeFastPathFfi.isInitialized()) return;
++        try {
++            var uuid = BridgeUtils.convertUuid(ref.level.getWorld().getUID());
++            ChunkSectionData data = NativeBridgeFfi.getChunkSection(GetChunkSectionRequest.newBuilder()
++                .setWorldUuid(uuid).setChunkX(ref.chunkX).setChunkZ(ref.chunkZ).setSectionIndex(ref.index).build());
++            int id = biomeId(biome);
++            if (data == null || data.getBiomes().size() != 4096 || id < 0) return;
++            byte[] biomes = data.getBiomes().toByteArray();
++            biomes[(y & 15) * 256 + (z & 15) * 16 + (x & 15)] = (byte) id;
++            NativeBridgeFfi.setChunkSection(SetChunkSectionRequest.newBuilder().setWorldUuid(uuid)
++                .setChunkX(ref.chunkX).setChunkZ(ref.chunkZ).setSectionIndex(ref.index).setNotify(true)
++                .setData(ChunkSectionData.newBuilder().setBiomes(ByteString.copyFrom(biomes))).build());
++        } catch (Throwable ignored) {}
++    }
++
++    public static final class GetBlockAdvice {
++        @Advice.OnMethodExit
++        public static void onExit(@Advice.This LevelChunkSection section, @Advice.Argument(0) int x, @Advice.Argument(1) int y, @Advice.Argument(2) int z, @Advice.Return(readOnly = false) BlockState state) {
++            SectionRef ref = ref(section);
++            if (ref != null && NativeFastPathFfi.isInitialized()) state = WorldBridge.getBlockState(ref.level, position(ref, x, y, z));
++        }
++    }
++
++    public static final class SetBlockAdvice {
++        @Advice.OnMethodEnter
++        public static BlockState onEnter(@Advice.This LevelChunkSection section, @Advice.Argument(0) int x, @Advice.Argument(1) int y, @Advice.Argument(2) int z, @Advice.Argument(3) BlockState state) {
++            SectionRef ref = ref(section);
++            if (ref == null || !NativeFastPathFfi.isInitialized()) return null;
++            BlockPos pos = position(ref, x, y, z);
++            BlockState previous = WorldBridge.getBlockState(ref.level, pos);
++            WorldBridge.setBlock(ref.level, pos, state, 2, 512);
++            return previous;
++        }
++
++        @Advice.OnMethodExit
++        public static void onExit(@Advice.Enter BlockState previous, @Advice.Return(readOnly = false) BlockState state) {
++            if (previous != null) state = previous;
++        }
++    }
++
++    public static final class GetBiomeAdvice {
++        @Advice.OnMethodExit
++        public static void onExit(@Advice.This LevelChunkSection section, @Advice.Argument(0) int x, @Advice.Argument(1) int y, @Advice.Argument(2) int z, @Advice.Return(readOnly = false) Holder<Biome> biome) {
++            SectionRef ref = ref(section);
++            if (ref != null && NativeFastPathFfi.isInitialized()) {
++                BlockPos pos = position(ref, x, y, z);
++                Holder<Biome> result = WorldBridge.getNoiseBiomeFromPumpkin(ref.level, pos.getX(), pos.getY(), pos.getZ());
++                if (result != null) biome = result;
++            }
++        }
++    }
++
++    public static final class SetBiomeAdvice {
++        @Advice.OnMethodEnter
++        public static void onEnter(@Advice.This LevelChunkSection section, @Advice.Argument(0) int x, @Advice.Argument(1) int y, @Advice.Argument(2) int z, @Advice.Argument(3) Holder<Biome> biome) {
++            SectionRef ref = ref(section);
++            if (ref != null && NativeFastPathFfi.isInitialized()) SectionBridge.setBiome(ref, x, y, z, biome);
++        }
++    }
++}
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/ServerBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/ServerBridge.java
+index e42bd42baf2786ecfb284f5b97231587737a72fa..3fb047998bb90eac3bcb916b891219733831c5c8 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/ServerBridge.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/ServerBridge.java
+@@ -471,14 +471,18 @@ public final class ServerBridge {
+                 f.setAccessible(true);
+                 SERVER_LEVEL_UUID_FIELD = f;
+             }
++            UUID oldUuid = level.uuid;
+             f.set(level, pumpkinUuid);
++            GeneratorBridge.alignUuid(oldUuid, pumpkinUuid);
+         } catch (Throwable t) {
+             LOGGER.log(Level.FINE, "[PatchBukkit] Could not align created world UUID to Pumpkin UUID", t);
+         }
+     }
+ 
+     public static void pushUnloadWorldToPumpkin(World world, boolean save, boolean unloaded) {
+-        if (!unloaded || world == null || !NativeFastPathFfi.isInitialized() || SYNCING.get()) return;
++        if (!unloaded || world == null) return;
++        GeneratorBridge.forget(world.getUID());
++        if (!NativeFastPathFfi.isInitialized() || SYNCING.get()) return;
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.unloadWorld(
+@@ -934,8 +938,17 @@ public final class ServerBridge {
+         }
+ 
+         @Advice.OnMethodExit
+-        public static void onExit(@Advice.Enter UUID pumpkinUuid, @Advice.Return World world) {
++        public static void onExit(@Advice.This CraftServer server, @Advice.Argument(0) WorldCreator creator, @Advice.Enter UUID pumpkinUuid, @Advice.Return World world) {
+             ServerBridge.alignCreatedWorldUuid(world, pumpkinUuid);
++            if (world != null) {
++                org.bukkit.generator.ChunkGenerator generator = world.getGenerator();
++                org.bukkit.generator.BiomeProvider provider = world.getBiomeProvider();
++                if (generator == null) generator = creator.generator();
++                if (provider == null) provider = creator.biomeProvider();
++                if (generator == null) generator = server.getGenerator(creator.name());
++                if (provider == null) provider = server.getBiomeProvider(creator.name());
++                GeneratorBridge.configure(world, generator, provider);
++            }
+         }
+     }
+ 
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
+index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514985e2fac 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
+@@ -539,7 +539,9 @@ public final class WorldBridge {
+ 
+     private static LevelChunk newChunk(ServerLevel level, int x, int z) {
+         Holder<Biome> voidBiome = level.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.THE_VOID);
+-        return new EmptyLevelChunk(level, new ChunkPos(x, z), voidBiome);
++        LevelChunk chunk = new EmptyLevelChunk(level, new ChunkPos(x, z), voidBiome);
++        SectionBridge.track(chunk, level, x, z);
++        return chunk;
+     }
+ 
+     public static final class LevelInterceptor {
+@@ -896,7 +898,15 @@ public final class WorldBridge {
+             @Argument(0) int x,
+             @Argument(1) int z
+         ) {
+-            return world != null && isChunkLoaded(world, x, z);
++            if (world == null || !isChunkLoaded(world, x, z)) return false;
++            if (NativeFastPathFfi.isInitialized()) {
++                try {
++                    var response = NativeBridgeFfi.refreshChunk(patchbukkit.world.RefreshChunkRequest.newBuilder()
++                        .setWorldUuid(BridgeUtils.convertUuid(world.getUID())).setChunkX(x).setChunkZ(z).build());
++                    return response != null && response.getSuccess();
++                } catch (Throwable ignored) {}
++            }
++            return true;
+         }
+ 
+         @RuntimeType
+@@ -1857,6 +1867,20 @@ public final class WorldBridge {
+         }
+     }
+ 
++    static CompoundTag fromPumpkinBlockEntityNbt(CompoundTag nbt) {
++        if (nbt == null) return null;
++        if (nbt.get("PublicBukkitValues") instanceof CompoundTag) return nbt;
++        if (nbt.get("PumpkinCustomData") instanceof CompoundTag data) nbt.put("PublicBukkitValues", data.copy());
++        else if (nbt.get("BukkitValues") instanceof CompoundTag data) nbt.put("PublicBukkitValues", data.copy());
++        return nbt;
++    }
++
++    static CompoundTag toPumpkinBlockEntityNbt(CompoundTag nbt) {
++        if (nbt == null) return null;
++        if (nbt.get("PublicBukkitValues") instanceof CompoundTag data) nbt.put("PumpkinCustomData", data.copy());
++        return nbt;
++    }
++
+     public static BlockEntity getBlockEntityFromPumpkin(Level level, BlockPos pos) {
+         if (level == null || pos == null || level.getWorld() == null || !NativeFastPathFfi.isInitialized() || SYNCING.get()) {
+             return null;
+@@ -1874,7 +1898,7 @@ public final class WorldBridge {
+             );
+             if (res != null && res.getExists() && !res.getNbt().isEmpty()) {
+                 try (DataInputStream dis = new DataInputStream(new ByteArrayInputStream(res.getNbt().toByteArray()))) {
+-                    CompoundTag tag = NbtIo.read(dis);
++                    CompoundTag tag = fromPumpkinBlockEntityNbt(NbtIo.read(dis));
+                     BlockEntity be = BlockEntity.loadStatic(pos, state, tag, level.registryAccess());
+                     if (be != null) {
+                         be.setLevel(level);
+@@ -1902,7 +1926,7 @@ public final class WorldBridge {
+         if (world == null) return;
+         SYNCING.set(true);
+         try {
+-            CompoundTag nbt = state.getSnapshotNBT();
++            CompoundTag nbt = toPumpkinBlockEntityNbt(state.getSnapshotNBT());
+             if (nbt == null) return;
+             ByteArrayOutputStream baos = new ByteArrayOutputStream();
+             try (DataOutputStream dos = new DataOutputStream(baos)) {
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
+index 38ca541c0f6eef25cac33fd2650206455a184bd9..34a483030d7f451cdf292805b96892b6564629a8 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
+@@ -1212,8 +1212,9 @@ public class PatchBukkitEventFactory {
+                 yield new org.bukkit.event.player.PlayerChangedWorldEvent(player, fromWorld != null ? fromWorld : defaultWorld());
+             }
+             case PLAYER_CHANNEL -> {
+-                var ev = event.getPlayerChannel();
+-                yield createGenericBukkitEvent("org.bukkit.event.player.PlayerChannelEvent", ev);
++                // PlayerChannelEvent is abstract and shares the concrete events' HandlerList.
++                // Pumpkin also emits PlayerRegisterChannelEvent; emitting a second event would duplicate it.
++                yield null;
+             }
+             case PLAYER_CHAT -> {
+                 var ev = event.getPlayerChat();
+@@ -1467,7 +1468,8 @@ public class PatchBukkitEventFactory {
+                         cp.addChannel(ev.getChannel());
+                     } catch (Throwable ignored) {}
+                 }
+-                yield createGenericBukkitEvent("org.bukkit.event.player.PlayerRegisterChannelEvent", ev);
++                yield player == null || ev.getChannel().isEmpty() ? null
++                    : new org.bukkit.event.player.PlayerRegisterChannelEvent(player, ev.getChannel());
+             }
+             case PLAYER_RESOURCE_PACK_STATUS -> {
+                 var ev = event.getPlayerResourcePackStatus();
+@@ -1562,7 +1564,8 @@ public class PatchBukkitEventFactory {
+                         cp.removeChannel(ev.getChannel());
+                     } catch (Throwable ignored) {}
+                 }
+-                yield createGenericBukkitEvent("org.bukkit.event.player.PlayerUnregisterChannelEvent", ev);
++                yield player == null || ev.getChannel().isEmpty() ? null
++                    : new org.bukkit.event.player.PlayerUnregisterChannelEvent(player, ev.getChannel());
+             }
+             case PLAYER_VELOCITY -> {
+                 var ev = event.getPlayerVelocity();
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java
+index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..b4fdaa56ddc2817fc9741538e4a26a5b1c73c54e 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/PatchBukkitVirtualChannel.java
+@@ -117,6 +117,10 @@ public class PatchBukkitVirtualChannel extends EmbeddedChannel {
+             pipelineDepth--;
+             drainPendingTasks();
+         }
++        // Connection passes anything that is not a Packet on to EmbeddedChannel's queue, which nobody reads.
++        for (Object left; (left = readInbound()) != null; ) {
++            io.netty.util.ReferenceCountUtil.release(left);
++        }
+         return this;
+     }
+ 
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
+index 2292831fa7e46b7fac2657f24d6e543ce57877b2..a8e14c18abc92f1ad1ce17c42758e1e92637b91c 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
+@@ -563,6 +563,11 @@ public final class VirtualChannelManager {
+             net.minecraft.network.ProtocolInfo<net.minecraft.network.protocol.game.ClientGamePacketListener> outboundProtocol,
+             net.minecraft.network.Connection connection
+     ) {
++        // Like ServerConnectionListener#initChannel, the Connection is the "packet_handler" before any
++        // plugin handler runs: injected decoders (e.g. Emotecraft) cast it to Connection on every packet.
++        if (channel.pipeline().get("packet_handler") != null && channel.pipeline().get("packet_handler") != connection) {
++            channel.pipeline().replace("packet_handler", "packet_handler", connection);
++        }
+         try {
+             net.minecraft.server.network.ServerConnectionListener scl = dedicatedServer.getConnection();
+             if (scl != null) {
+@@ -643,7 +648,7 @@ public final class VirtualChannelManager {
+             if (channel.pipeline().get("encoder") != null) {
+                 channel.pipeline().replace("encoder", "encoder", new net.minecraft.network.PacketEncoder<>(outboundProtocol));
+             }
+-            if (channel.pipeline().get("packet_handler") != null) {
++            if (channel.pipeline().get("packet_handler") != null && channel.pipeline().get("packet_handler") != connection) {
+                 channel.pipeline().replace("packet_handler", "packet_handler", connection);
+             }
+ 
+diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
+index 4578528d439c9a4e642655d7553ceb636a28febd..e89764b8085132b2322e34fac29b98b9a5668ed7 100644
+--- a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
++++ b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
+@@ -191,10 +191,10 @@ public class HeadlessPaperServerTest {
+         assertSame(server.server, bukkitServerAfterBoot, "CraftServer registers itself with Bukkit");
+         assertSame(server, server.server.getServer());
+         assertNotNull(server.getPlayerList());
+-        assertEquals("26.3-R0.1-SNAPSHOT", Bukkit.getBukkitVersion());
+-        assertEquals("26.3", Bukkit.getMinecraftVersion());
+-        assertEquals("26.3", server.getServerVersion());
+-        assertTrue(Bukkit.getVersion().contains("26.3"), "Version string must contain 26.3");
++        assertEquals("26.4.1-R0.1-SNAPSHOT", Bukkit.getBukkitVersion());
++        assertEquals("26.4.1", Bukkit.getMinecraftVersion());
++        assertEquals("26.4.1", server.getServerVersion());
++        assertTrue(Bukkit.getVersion().contains("26.4.1"), "Version string must contain 26.4.1");
+     }
+ 
+     @Test
+@@ -251,6 +251,42 @@ public class HeadlessPaperServerTest {
+         assertNotNull(org.bukkit.damage.DamageType.ARROW);
+     }
+ 
++    @Test
++    void jdbcSqliteWorksWithAnIsolatedContextClassLoader() throws Exception {
++        Thread thread = Thread.currentThread();
++        ClassLoader previous = thread.getContextClassLoader();
++        try {
++            thread.setContextClassLoader(new ClassLoader(ClassLoader.getPlatformClassLoader()) {});
++            try (var connection = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:");
++                 var statement = connection.createStatement();
++                 var result = statement.executeQuery("SELECT 42")) {
++                assertTrue(result.next());
++                assertEquals(42, result.getInt(1));
++            }
++        } finally {
++            thread.setContextClassLoader(previous);
++        }
++    }
++
++    @Test
++    void blockEntityNbtPreservesPumpkinPersistentData() {
++        var nativeData = new net.minecraft.nbt.CompoundTag();
++        nativeData.putString("example:key", "value");
++        var input = new net.minecraft.nbt.CompoundTag();
++        input.put("PumpkinCustomData", nativeData);
++        assertEquals(nativeData, WorldBridge.fromPumpkinBlockEntityNbt(input).get("PublicBukkitValues"));
++        var legacy = new net.minecraft.nbt.CompoundTag();
++        legacy.put("BukkitValues", nativeData);
++        assertEquals(nativeData, WorldBridge.fromPumpkinBlockEntityNbt(legacy).get("PublicBukkitValues"));
++        var existing = new net.minecraft.nbt.CompoundTag();
++        existing.putString("example:key", "existing");
++        input.put("PublicBukkitValues", existing);
++        assertEquals(existing, WorldBridge.fromPumpkinBlockEntityNbt(input).get("PublicBukkitValues"));
++        var paper = new net.minecraft.nbt.CompoundTag();
++        paper.put("PublicBukkitValues", nativeData);
++        assertEquals(nativeData, WorldBridge.toPumpkinBlockEntityNbt(paper).get("PumpkinCustomData"));
++    }
++
+     @Test
+     void shadowOverworldIsLoaded() {
+         assertNotNull(server.getLevel(net.minecraft.world.level.Level.OVERWORLD), "Shadow overworld must exist in MinecraftServer");
+diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/WorldNameTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/WorldNameTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..19efd2d6a70185c855507b37c91da6850518c6d6
+--- /dev/null
++++ b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/WorldNameTest.java
+@@ -0,0 +1,22 @@
++package org.patchbukkit.bootstrap;
++
++import org.bukkit.World;
++import org.junit.jupiter.api.Test;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++class WorldNameTest {
++
++    @Test
++    void dimensionsSharingTheOverworldNameGetPaperNames() {
++        assertEquals("world_nether", PumpkinDedicatedServer.bukkitWorldName("world", "world", World.Environment.NETHER));
++        assertEquals("world_the_end", PumpkinDedicatedServer.bukkitWorldName("world", "world", World.Environment.THE_END));
++        assertEquals("world_nether", PumpkinDedicatedServer.bukkitWorldName("", "world", World.Environment.NETHER));
++    }
++
++    @Test
++    void distinctNamesAreKept() {
++        assertEquals("hell", PumpkinDedicatedServer.bukkitWorldName("hell", "world", World.Environment.NETHER));
++        assertEquals("lobby", PumpkinDedicatedServer.bukkitWorldName("lobby", "world", World.Environment.NORMAL));
++    }
++}
+diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
+index 01644b3c23487faa38c4743b6099377ba4db8bec..57e5adcf3a6e9d7bbc2e731db05d49e5d7094fa8 100644
+--- a/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
++++ b/java/patchbukkit/src/test/java/org/patchbukkit/network/VirtualChannelPipelineTest.java
+@@ -49,6 +49,38 @@ public class VirtualChannelPipelineTest {
+         VirtualChannelManager.getInstance().removePlayer(uuid);
+     }
+ 
++    @Test
++    public void testPacketHandlerIsConnectionDuringLogin() {
++        // A decoder can cast packet_handler to Connection for every replayed packet.
++        net.kyori.adventure.key.Key key = net.kyori.adventure.key.Key.key("patchbukkit", "test_packet_handler");
++        AtomicInteger seen = new AtomicInteger();
++        AtomicInteger wrongType = new AtomicInteger();
++        java.util.List<ByteBuf> replayed = new java.util.ArrayList<>();
++        io.papermc.paper.network.ChannelInitializeListenerHolder.addListener(key, ch ->
++            ch.pipeline().addBefore("decoder", "test_cast_decoder", new ChannelInboundHandlerAdapter() {
++                @Override
++                public void channelRead(ChannelHandlerContext ctx, Object msg) {
++                    seen.incrementAndGet();
++                    if (msg instanceof ByteBuf buf) replayed.add(buf);
++                    if (!(ctx.pipeline().get("packet_handler") instanceof net.minecraft.network.Connection)) {
++                        wrongType.incrementAndGet();
++                    }
++                    ctx.fireChannelRead(msg);
++                }
++            }));
++        try {
++            UUID uuid = UUID.randomUUID();
++            assertNotNull(VirtualChannelManager.getInstance().getOrCreateServerPlayer(uuid, "Emoter", 104));
++            assertTrue(seen.get() > 0, "simulated login must pass inbound packets through injected handlers");
++            assertEquals(0, wrongType.get(), "packet_handler must be the Connection during the simulated login");
++            assertFalse(replayed.isEmpty());
++            assertTrue(replayed.stream().allMatch(buf -> buf.refCnt() == 0), "replayed buffers must be released");
++            VirtualChannelManager.getInstance().removePlayer(uuid);
++        } finally {
++            io.papermc.paper.network.ChannelInitializeListenerHolder.removeListener(key);
++        }
++    }
++
+     @Test
+     public void testPlayerHandleAndChannelReflection() throws Exception {
+         UUID uuid = UUID.randomUUID();
+diff --git a/proto/patchbukkit/bridge.proto b/proto/patchbukkit/bridge.proto
+index 20375f89ffa934bc3d7644eafead7b76649adf21..75fb1bba1be2e93a23b06acb54f1be580564586a 100644
+--- a/proto/patchbukkit/bridge.proto
++++ b/proto/patchbukkit/bridge.proto
+@@ -90,6 +90,11 @@ service NativeBridge {
+ 
+   rpc GetBlockData(patchbukkit.world.GetBlockDataRequest) returns (patchbukkit.world.GetBlockDataResponse);
+   rpc SetBlockData(patchbukkit.world.SetBlockDataRequest) returns (google.protobuf.Empty);
++  rpc GetChunkSection(patchbukkit.world.GetChunkSectionRequest) returns (patchbukkit.world.ChunkSectionData);
++  rpc SetChunkSection(patchbukkit.world.SetChunkSectionRequest) returns (google.protobuf.Empty);
++  rpc RefreshChunk(patchbukkit.world.RefreshChunkRequest) returns (patchbukkit.world.RefreshChunkResponse);
++  rpc GetBiomeId(patchbukkit.world.GetBiomeIdRequest) returns (patchbukkit.world.GetBiomeIdResponse);
++  rpc ConfigureWorldGenerator(patchbukkit.world.ConfigureWorldGeneratorRequest) returns (google.protobuf.Empty);
+   rpc SpawnParticle(patchbukkit.world.SpawnParticleRequest) returns (google.protobuf.Empty);
+   rpc GetWorlds(patchbukkit.common.EmptyRequest) returns (patchbukkit.world.GetWorldsResponse);
+   rpc GetWorldBorder(patchbukkit.world.GetWorldBorderRequest) returns (patchbukkit.world.WorldBorderData);
+diff --git a/proto/patchbukkit/world.proto b/proto/patchbukkit/world.proto
+index 6f3dede3a226afc68d0f13b428e9756eb92c74ac..78a3af262c7d72f7ae193b7faba5351b4c2dec5b 100644
+--- a/proto/patchbukkit/world.proto
++++ b/proto/patchbukkit/world.proto
+@@ -9,6 +9,117 @@ import "patchbukkit/itemstack.proto";
+ option java_multiple_files = true;
+ option java_package = "patchbukkit.world";
+ 
++message ChunkSectionData {
++  bytes block_states = 1;
++  bytes biomes = 2;
++  bytes light = 3;
++}
++
++message GetChunkSectionRequest {
++  patchbukkit.common.UUID world_uuid = 1;
++  int32 chunk_x = 2;
++  int32 chunk_z = 3;
++  uint32 section_index = 4;
++}
++
++message SetChunkSectionRequest {
++  patchbukkit.common.UUID world_uuid = 1;
++  int32 chunk_x = 2;
++  int32 chunk_z = 3;
++  uint32 section_index = 4;
++  ChunkSectionData data = 5;
++  bool notify = 6;
++}
++
++message RefreshChunkRequest {
++  patchbukkit.common.UUID world_uuid = 1;
++  int32 chunk_x = 2;
++  int32 chunk_z = 3;
++}
++
++message RefreshChunkResponse {
++  bool success = 1;
++}
++
++message GetBiomeIdRequest {
++  string biome = 1;
++}
++
++message GetBiomeIdResponse {
++  uint32 id = 1;
++  bool found = 2;
++}
++
++message ConfigureWorldGeneratorRequest {
++  patchbukkit.common.UUID world_uuid = 1;
++  bool has_generator = 2;
++  bool has_biome_provider = 3;
++  bool vanilla_noise = 4;
++  bool vanilla_surface = 5;
++  bool vanilla_caves = 6;
++  bool vanilla_decorations = 7;
++  bool vanilla_structures = 8;
++  bool has_populators = 9;
++}
++
++message GeneratorState {
++  uint32 id = 1;
++  string state = 2;
++}
++
++message GeneratorBlockChange {
++  uint32 index = 1;
++  string state = 2;
++  int32 chunk_x = 3;
++  int32 chunk_z = 4;
++}
++
++message GeneratorNeighbor {
++  int32 chunk_x = 1;
++  int32 chunk_z = 2;
++  bytes states = 3;
++  repeated string biomes = 4;
++}
++
++message GeneratorBlockEntity {
++  int32 chunk_x = 1;
++  int32 chunk_z = 2;
++  uint32 x = 3;
++  int32 y = 4;
++  uint32 z = 5;
++  bytes nbt = 6;
++}
++
++message GeneratorRequest {
++  patchbukkit.common.UUID world_uuid = 1;
++  uint32 phase = 2;
++  int32 chunk_x = 3;
++  int32 chunk_z = 4;
++  int32 min_y = 5;
++  uint32 height = 6;
++  bytes states = 7;
++  repeated GeneratorState palette = 8;
++  repeated string biomes = 9;
++  repeated double parameters = 10;
++  repeated GeneratorNeighbor neighbors = 11;
++  repeated GeneratorBlockEntity block_entities = 12;
++}
++
++message GeneratorBiomeChange {
++  uint32 index = 1;
++  string biome = 2;
++  int32 chunk_x = 3;
++  int32 chunk_z = 4;
++}
++
++message GeneratorResponse {
++  repeated GeneratorBlockChange blocks = 1;
++  repeated string biomes = 2;
++  repeated GeneratorBiomeChange biome_changes = 3;
++  bool run_vanilla = 4;
++  repeated GeneratorBlockEntity block_entities = 5;
++}
++
+ message GetBlockDataRequest {
+   patchbukkit.common.UUID world_uuid = 1;
+   int32 x = 2;
+diff --git a/rust/Cargo.lock b/rust/Cargo.lock
+index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..475455826876a70a9ffe07f4d0ec83543079edc4 100644
+--- a/rust/Cargo.lock
++++ b/rust/Cargo.lock
+@@ -19,32 +19,21 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+ 
+ [[package]]
+ name = "aead"
+-version = "0.5.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d122413f284cf2d62fb1b7db97e02edb8cda96d769b16e443a4f6195e35662b0"
+-dependencies = [
+- "crypto-common 0.1.7",
+- "generic-array",
+-]
+-
+-[[package]]
+-name = "aes"
+-version = "0.8.4"
++version = "0.6.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
++checksum = "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99"
+ dependencies = [
+- "cfg-if",
+- "cipher 0.4.4",
+- "cpufeatures 0.2.17",
++ "crypto-common 0.2.2",
++ "inout",
+ ]
+ 
+ [[package]]
+ name = "aes"
+-version = "0.9.3"
++version = "0.9.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "35f0f96ce78e38c3dc6d8948aa8163d06385be74000f3c7a95bf1eef35d3ea32"
++checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
+ dependencies = [
+- "cipher 0.5.2",
++ "cipher",
+  "cpubits",
+  "cpufeatures 0.3.1",
+ ]
+@@ -116,9 +105,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "anyhow"
+-version = "1.0.104"
++version = "1.0.105"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
++checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+ 
+ [[package]]
+ name = "arbitrary"
+@@ -135,50 +124,22 @@ dependencies = [
+  "rustversion",
+ ]
+ 
+-[[package]]
+-name = "asn1-rs"
+-version = "0.6.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5493c3bedbacf7fd7382c6346bbd66687d12bbaad3a89a2d2c303ee6cf20b048"
+-dependencies = [
+- "asn1-rs-derive 0.5.1",
+- "asn1-rs-impl",
+- "displaydoc",
+- "nom",
+- "num-traits",
+- "rusticata-macros",
+- "thiserror 1.0.69",
+- "time",
+-]
+-
+ [[package]]
+ name = "asn1-rs"
+ version = "0.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b7f43a50ac4fdca5df8e885c21b835997f0a1cdee65494a6847694a98652d9d8"
+ dependencies = [
+- "asn1-rs-derive 0.6.0",
++ "asn1-rs-derive",
+  "asn1-rs-impl",
+  "displaydoc",
+  "nom",
+  "num-traits",
+  "rusticata-macros",
+- "thiserror 2.0.21",
++ "thiserror",
+  "time",
+ ]
+ 
+-[[package]]
+-name = "asn1-rs-derive"
+-version = "0.5.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "965c2d33e53cb6b267e148a4cb0760bc01f4904c1cd4bb4002a085bb016d1490"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+- "synstructure 0.13.2",
+-]
+-
+ [[package]]
+ name = "asn1-rs-derive"
+ version = "0.6.0"
+@@ -258,6 +219,28 @@ version = "1.5.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+ 
++[[package]]
++name = "aws-lc-rs"
++version = "1.20.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
++dependencies = [
++ "aws-lc-sys",
++ "zeroize",
++]
++
++[[package]]
++name = "aws-lc-sys"
++version = "0.48.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
++dependencies = [
++ "cc",
++ "cmake",
++ "dunce",
++ "pkg-config",
++]
++
+ [[package]]
+ name = "axum"
+ version = "0.8.9"
+@@ -432,14 +415,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "ccm"
+-version = "0.5.0"
++version = "0.6.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9ae3c82e4355234767756212c570e29833699ab63e6ffd161887314cc5b43847"
++checksum = "0be9b34d99d395af800e996c5784f810f8400ccd64202f91859dc677825b5378"
+ dependencies = [
+  "aead",
+- "cipher 0.4.4",
++ "cipher",
+  "ctr",
+- "subtle",
++ "ctutils",
+ ]
+ 
+ [[package]]
+@@ -448,7 +431,7 @@ version = "0.9.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7f2b823af3723db9d6326eed3102949445a3323378bab7d6ecb9107ff3cb9a08"
+ dependencies = [
+- "cipher 0.5.2",
++ "cipher",
+ ]
+ 
+ [[package]]
+@@ -474,24 +457,15 @@ dependencies = [
+  "rand_core 0.10.1",
+ ]
+ 
+-[[package]]
+-name = "cipher"
+-version = "0.4.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
+-dependencies = [
+- "crypto-common 0.1.7",
+- "inout 0.1.4",
+-]
+-
+ [[package]]
+ name = "cipher"
+ version = "0.5.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+ dependencies = [
++ "block-buffer 0.12.1",
+  "crypto-common 0.2.2",
+- "inout 0.2.5",
++ "inout",
+ ]
+ 
+ [[package]]
+@@ -503,6 +477,15 @@ dependencies = [
+  "error-code",
+ ]
+ 
++[[package]]
++name = "cmake"
++version = "0.1.58"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
++dependencies = [
++ "cc",
++]
++
+ [[package]]
+ name = "cmov"
+ version = "0.5.4"
+@@ -515,7 +498,7 @@ version = "0.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+ dependencies = [
+- "thiserror 2.0.21",
++ "thiserror",
+ ]
+ 
+ [[package]]
+@@ -895,9 +878,9 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+ 
+ [[package]]
+ name = "crypto-bigint"
+-version = "0.7.11"
++version = "0.7.12"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "914c195c4d7fbc5ed7f88d14cbf85914d5c664967658d43404b263913a477e82"
++checksum = "c20ddcb723ddbfd26159cd407e040dcfd3b07b1021a0d9548a8a63d3bdd47ddd"
+ dependencies = [
+  "cpubits",
+  "ctutils",
+@@ -917,7 +900,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+ dependencies = [
+  "generic-array",
+- "rand_core 0.6.4",
+  "typenum",
+ ]
+ 
+@@ -944,11 +926,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "ctr"
+-version = "0.9.2"
++version = "0.10.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
++checksum = "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21"
+ dependencies = [
+- "cipher 0.4.4",
++ "cipher",
+ ]
+ 
+ [[package]]
+@@ -1035,7 +1017,7 @@ version = "1.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
+ dependencies = [
+- "thiserror 2.0.21",
++ "thiserror",
+ ]
+ 
+ [[package]]
+@@ -1049,27 +1031,13 @@ dependencies = [
+  "zeroize",
+ ]
+ 
+-[[package]]
+-name = "der-parser"
+-version = "9.0.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5cd0a5c643689626bec213c4d8bd4d96acc8ffdb4ad4bb6bc16abf27d5f4b553"
+-dependencies = [
+- "asn1-rs 0.6.2",
+- "displaydoc",
+- "nom",
+- "num-bigint",
+- "num-traits",
+- "rusticata-macros",
+-]
+-
+ [[package]]
+ name = "der-parser"
+ version = "10.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "07da5016415d5a3c4dd39b11ed26f915f52fc4e0dc197d87908bc916e51bc1a6"
+ dependencies = [
+- "asn1-rs 0.7.2",
++ "asn1-rs",
+  "displaydoc",
+  "nom",
+  "num-bigint",
+@@ -1091,7 +1059,6 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+ dependencies = [
+  "block-buffer 0.10.4",
+  "crypto-common 0.1.7",
+- "subtle",
+ ]
+ 
+ [[package]]
+@@ -1157,11 +1124,17 @@ dependencies = [
+  "litrs",
+ ]
+ 
++[[package]]
++name = "dunce"
++version = "1.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
++
+ [[package]]
+ name = "ecdsa"
+-version = "0.17.0"
++version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
++checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
+ dependencies = [
+  "der",
+  "digest 0.11.3",
+@@ -1648,12 +1621,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+ 
+ [[package]]
+-name = "hmac"
+-version = "0.12.1"
++name = "hkdf"
++version = "0.13.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
++checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
+ dependencies = [
+- "digest 0.10.7",
++ "hmac",
+ ]
+ 
+ [[package]]
+@@ -1723,9 +1696,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "hyper"
+-version = "1.12.0"
++version = "1.13.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c"
++checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
+ dependencies = [
+  "atomic-waker",
+  "bytes",
+@@ -1924,15 +1897,6 @@ dependencies = [
+  "libc",
+ ]
+ 
+-[[package]]
+-name = "inout"
+-version = "0.1.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
+-dependencies = [
+- "generic-array",
+-]
+-
+ [[package]]
+ name = "inout"
+ version = "0.2.5"
+@@ -2029,9 +1993,9 @@ dependencies = [
+  "libloading 0.8.9",
+  "log",
+  "simd_cesu8",
+- "thiserror 2.0.21",
++ "thiserror",
+  "walkdir",
+- "windows-link",
++ "windows-link 0.2.1",
+ ]
+ 
+ [[package]]
+@@ -2132,7 +2096,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+ dependencies = [
+  "cfg-if",
+- "windows-link",
++ "windows-link 0.2.1",
+ ]
+ 
+ [[package]]
+@@ -2142,7 +2106,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
+ dependencies = [
+  "cfg-if",
+- "windows-link",
++ "windows-link 0.2.1",
+ ]
+ 
+ [[package]]
+@@ -2240,6 +2204,16 @@ dependencies = [
+  "digest 0.10.7",
+ ]
+ 
++[[package]]
++name = "md-5"
++version = "0.11.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
++dependencies = [
++ "cfg-if",
++ "digest 0.11.3",
++]
++
+ [[package]]
+ name = "md5"
+ version = "0.8.1"
+@@ -2381,9 +2355,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "notify"
+-version = "8.2.2"
++version = "9.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab"
++checksum = "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f"
+ dependencies = [
+  "bitflags 2.13.2",
+  "inotify",
+@@ -2395,14 +2369,15 @@ dependencies = [
+  "objc2-core-foundation",
+  "objc2-core-services",
+  "walkdir",
+- "windows-sys 0.61.2",
++ "windows-sys 0.101.0",
++ "xxhash-rust",
+ ]
+ 
+ [[package]]
+ name = "notify-types"
+-version = "2.2.0"
++version = "2.3.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0a437a9308232ce794b1e7fdf540d38ea37efc3c73492640c13b4c8568b8f108"
++checksum = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f"
+ dependencies = [
+  "bitflags 2.13.2",
+ ]
+@@ -2510,12 +2485,12 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "oid-registry"
+-version = "0.7.1"
++name = "object"
++version = "0.41.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a8d8034d9489cdaf79228eb9f6a3b8d7bb32ba00d6645ebd48eef4077ceb5bd9"
++checksum = "61d294bc254b94d6535104c15fed6c315463ff2fd097f2c8ee4786c70431001b"
+ dependencies = [
+- "asn1-rs 0.6.2",
++ "memchr",
+ ]
+ 
+ [[package]]
+@@ -2524,7 +2499,7 @@ version = "0.8.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
+ dependencies = [
+- "asn1-rs 0.7.2",
++ "asn1-rs",
+ ]
+ 
+ [[package]]
+@@ -2581,7 +2556,7 @@ dependencies = [
+  "libc",
+  "redox_syscall",
+  "smallvec",
+- "windows-link",
++ "windows-link 0.2.1",
+ ]
+ 
+ [[package]]
+@@ -2603,7 +2578,7 @@ dependencies = [
+  "pumpkin-protocol",
+  "pumpkin-util",
+  "pumpkin-wasm-host",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rust-embed",
+  "serde",
+  "serde_json",
+@@ -2622,19 +2597,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "pem"
+-version = "3.0.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1d30c53c26bc5b31a98cd02d20f25a7c8567146caf63ed593a9d87b2775291be"
+-dependencies = [
+- "base64 0.22.1",
+- "serde_core",
+-]
+-
+-[[package]]
+-name = "pem"
+-version = "4.0.0"
++version = "4.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120"
++checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
+ dependencies = [
+  "base64 0.23.1",
+  "serde_core",
+@@ -3042,8 +3007,8 @@ dependencies = [
+ 
+ [[package]]
+ name = "pumpkin-auth"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "base64 0.23.1",
+  "crypto-bigint",
+@@ -3056,15 +3021,15 @@ dependencies = [
+  "serde",
+  "serde_json",
+  "sha2 0.11.0",
+- "thiserror 2.0.21",
++ "thiserror",
+  "uuid",
+  "webpki-root-certs",
+ ]
+ 
+ [[package]]
+ name = "pumpkin-codecs"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "serde_json",
+  "tracing",
+@@ -3072,8 +3037,8 @@ dependencies = [
+ 
+ [[package]]
+ name = "pumpkin-command"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "pumpkin-codecs",
+  "pumpkin-data",
+@@ -3088,11 +3053,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "pumpkin-config"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "pumpkin-util",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "serde",
+  "toml",
+  "toml-spanner",
+@@ -3102,10 +3067,10 @@ dependencies = [
+ 
+ [[package]]
+ name = "pumpkin-core"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+- "aes 0.9.3",
++ "aes",
+  "arc-swap",
+  "async-trait",
+  "axum",
+@@ -3115,11 +3080,13 @@ dependencies = [
+  "colored",
+  "crossbeam",
+  "dashmap",
++ "data-encoding",
+  "ed25519-dalek",
+  "flate2",
+  "futures",
+  "hex",
+- "hmac 0.13.0",
++ "hkdf",
++ "hmac",
+  "indexmap",
+  "libc",
+  "libloading 0.9.0",
+@@ -3137,9 +3104,10 @@ dependencies = [
+  "pumpkin-protocol",
+  "pumpkin-util",
+  "pumpkin-world",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rayon",
+  "reqwest",
++ "ringmap",
+  "rsa",
+  "rustc-hash",
+  "rustls",
+@@ -3151,7 +3119,7 @@ dependencies = [
+  "sha2 0.11.0",
+  "subtle",
+  "sysinfo",
+- "thiserror 2.0.21",
++ "thiserror",
+  "time",
+  "tokio",
+  "tokio-util",
+@@ -3159,20 +3127,21 @@ dependencies = [
+  "tracing-subscriber",
+  "uuid",
+  "webrtc",
++ "x25519-dalek",
+  "xxhash-rust",
+ ]
+ 
+ [[package]]
+ name = "pumpkin-data"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "crc32c",
+  "flate2",
+  "phf",
+  "pumpkin-nbt",
+  "pumpkin-util",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "reqwest",
+  "rustls",
+  "serde",
+@@ -3181,10 +3150,19 @@ dependencies = [
+  "zip",
+ ]
+ 
++[[package]]
++name = "pumpkin-datafix"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
++dependencies = [
++ "pumpkin-data",
++ "pumpkin-nbt",
++]
++
+ [[package]]
+ name = "pumpkin-gametest"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "async-trait",
+  "pumpkin-data",
+@@ -3194,28 +3172,28 @@ dependencies = [
+  "pumpkin-world",
+  "serde",
+  "serde_json",
+- "thiserror 2.0.21",
++ "thiserror",
+ ]
+ 
+ [[package]]
+ name = "pumpkin-inventory"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "pumpkin-data",
+  "pumpkin-nbt",
+  "pumpkin-protocol",
+  "pumpkin-util",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rustc-hash",
+- "thiserror 2.0.21",
++ "thiserror",
+  "tracing",
+ ]
+ 
+ [[package]]
+ name = "pumpkin-macros"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "heck",
+  "proc-macro-error2",
+@@ -3226,11 +3204,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "pumpkin-native-wit"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "libloading 0.9.0",
+- "object",
++ "object 0.41.1",
+  "pumpkin-native-wit-macro",
+  "tokio",
+  "tracing",
+@@ -3241,8 +3219,8 @@ dependencies = [
+ 
+ [[package]]
+ name = "pumpkin-native-wit-macro"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "anyhow",
+  "heck",
+@@ -3256,24 +3234,24 @@ dependencies = [
+ 
+ [[package]]
+ name = "pumpkin-nbt"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "bytes",
+  "flate2",
+  "pumpkin-codecs",
+- "thiserror 2.0.21",
++ "thiserror",
+  "tracing",
+  "uuid",
+ ]
+ 
+ [[package]]
+ name = "pumpkin-plugin-runtime"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "futures",
+- "thiserror 2.0.21",
++ "thiserror",
+  "tokio",
+  "tracing",
+  "wasmtime",
+@@ -3281,10 +3259,10 @@ dependencies = [
+ 
+ [[package]]
+ name = "pumpkin-protocol"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+- "aes 0.9.3",
++ "aes",
+  "base64 0.23.1",
+  "bitflags 2.13.2",
+  "bytes",
+@@ -3296,15 +3274,15 @@ dependencies = [
+  "pumpkin-util",
+  "serde",
+  "serde_json",
+- "thiserror 2.0.21",
++ "thiserror",
+  "tokio",
+  "uuid",
+ ]
+ 
+ [[package]]
+ name = "pumpkin-util"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "bytes",
+  "colored",
+@@ -3315,89 +3293,23 @@ dependencies = [
+  "pumpkin-nbt",
+  "serde",
+  "serde_json",
+- "thiserror 2.0.21",
++ "thiserror",
+  "uuid",
+ ]
+ 
+ [[package]]
+ name = "pumpkin-wasm-host"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
+-dependencies = [
+- "pumpkin-core",
+- "pumpkin-native-wit",
+- "pumpkin-plugin-runtime",
+- "pumpkin-wasm-host-common",
+- "pumpkin-wasm-host-v0_1",
+- "pumpkin-wasm-host-v0_2",
+- "tokio",
+- "tracing",
+- "wasmtime",
+- "wasmtime-wasi",
+- "wasmtime-wasi-http",
+-]
+-
+-[[package]]
+-name = "pumpkin-wasm-host-common"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
++ "bytes",
++ "crossbeam",
+  "ed25519-dalek",
++ "flate2",
+  "hex",
+  "hyper",
+  "postcard",
+  "pumpkin-auth",
+- "pumpkin-core",
+- "pumpkin-data",
+- "pumpkin-inventory",
+- "pumpkin-plugin-runtime",
+- "pumpkin-util",
+- "pumpkin-world",
+- "serde",
+- "serde_json",
+- "thiserror 2.0.21",
+- "tokio",
+- "tracing",
+- "tracing-serde-structured",
+- "wasm-encoder 0.264.0",
+- "wasmparser 0.264.0",
+- "wasmtime",
+- "wasmtime-wasi",
+- "wasmtime-wasi-http",
+-]
+-
+-[[package]]
+-name = "pumpkin-wasm-host-v0_1"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
+-dependencies = [
+- "bytes",
+- "pumpkin-config",
+- "pumpkin-core",
+- "pumpkin-data",
+- "pumpkin-inventory",
+- "pumpkin-macros",
+- "pumpkin-nbt",
+- "pumpkin-protocol",
+- "pumpkin-util",
+- "pumpkin-wasm-host-common",
+- "pumpkin-world",
+- "rand 0.10.3",
+- "serde_json",
+- "sysinfo",
+- "time",
+- "tokio",
+- "tracing",
+- "uuid",
+- "wasmtime",
+-]
+-
+-[[package]]
+-name = "pumpkin-wasm-host-v0_2"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
+-dependencies = [
+- "bytes",
+  "pumpkin-config",
+  "pumpkin-core",
+  "pumpkin-data",
+@@ -3405,24 +3317,32 @@ dependencies = [
+  "pumpkin-macros",
+  "pumpkin-native-wit",
+  "pumpkin-nbt",
++ "pumpkin-plugin-runtime",
+  "pumpkin-protocol",
+  "pumpkin-util",
+- "pumpkin-wasm-host-common",
+  "pumpkin-world",
+- "rand 0.10.3",
++ "rand 0.10.5",
++ "rustc-hash",
++ "serde",
+  "serde_json",
+  "sysinfo",
++ "thiserror",
+  "time",
+  "tokio",
+  "tracing",
++ "tracing-serde-structured",
+  "uuid",
++ "wasm-encoder 0.264.0",
++ "wasmparser 0.264.0",
+  "wasmtime",
++ "wasmtime-wasi",
++ "wasmtime-wasi-http",
+ ]
+ 
+ [[package]]
+ name = "pumpkin-world"
+-version = "0.2.2+26.3-26.63"
+-source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#ada412f8f30d5c6cabcce5492794ea8a26dfd2d7"
++version = "0.3.0+26.4.1-26.70"
++source = "git+https://github.com/Pumpkin-MC/Pumpkin.git?branch=master#782b55bc5813ab2e30797ae3ea71eb0d5b3b8e1c"
+ dependencies = [
+  "arc-swap",
+  "bitflags 2.13.2",
+@@ -3433,18 +3353,20 @@ dependencies = [
+  "futures",
+  "lz4-java-wrc",
+  "md5",
++ "once_cell",
+  "pumpkin-config",
+  "pumpkin-data",
++ "pumpkin-datafix",
+  "pumpkin-nbt",
+  "pumpkin-util",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rayon",
+  "rustc-hash",
+  "serde",
+  "serde_json",
+  "sha2 0.11.0",
+  "slotmap",
+- "thiserror 2.0.21",
++ "thiserror",
+  "tokio",
+  "tokio-util",
+  "tracing",
+@@ -3508,9 +3430,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "rand"
+-version = "0.10.3"
++version = "0.10.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
++checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
+ dependencies = [
+  "chacha20",
+  "getrandom 0.4.3",
+@@ -3527,15 +3449,6 @@ dependencies = [
+  "rand_core 0.9.5",
+ ]
+ 
+-[[package]]
+-name = "rand_core"
+-version = "0.6.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
+-dependencies = [
+- "getrandom 0.2.17",
+-]
+-
+ [[package]]
+ name = "rand_core"
+ version = "0.9.5"
+@@ -3577,11 +3490,11 @@ version = "0.14.10"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
+ dependencies = [
+- "pem 4.0.0",
++ "pem",
+  "ring",
+  "rustls-pki-types",
+  "time",
+- "x509-parser 0.18.1",
++ "x509-parser",
+  "yasna",
+ ]
+ 
+@@ -3601,7 +3514,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
+ dependencies = [
+  "libredox",
+- "thiserror 2.0.21",
++ "thiserror",
+ ]
+ 
+ [[package]]
+@@ -3702,7 +3615,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
+ dependencies = [
+  "crypto-bigint",
+- "hmac 0.13.0",
++ "hmac",
+ ]
+ 
+ [[package]]
+@@ -3719,6 +3632,16 @@ dependencies = [
+  "windows-sys 0.52.0",
+ ]
+ 
++[[package]]
++name = "ringmap"
++version = "0.2.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8623e099243a75cf7b55996821dacebc07c3ccf0133f78880e6b745f65c05484"
++dependencies = [
++ "equivalent",
++ "hashbrown 0.17.1",
++]
++
+ [[package]]
+ name = "rkyv"
+ version = "0.8.18"
+@@ -3760,7 +3683,7 @@ dependencies = [
+  "crypto-common 0.2.2",
+  "crypto-primes",
+  "digest 0.11.3",
+- "hmac 0.13.0",
++ "hmac",
+  "pkcs1",
+  "pkcs8",
+  "rand_core 0.10.1",
+@@ -3772,15 +3695,16 @@ dependencies = [
+ 
+ [[package]]
+ name = "rtc"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4e2ca201de5ccc83aa3c08d49a2f08d7ed0aeeb2052fb1ccc517a8b77a6927ce"
++checksum = "b72ae76f3444669450dc085a058739abeccd53178d215c06a71c7c59b01d50bd"
+ dependencies = [
++ "base64 0.22.1",
+  "bytes",
+  "hex",
+  "log",
+- "pem 3.0.6",
+- "rand 0.10.3",
++ "pem",
++ "rand 0.10.5",
+  "rcgen",
+  "rtc-crypto",
+  "rtc-datachannel",
+@@ -3797,39 +3721,39 @@ dependencies = [
+  "rtc-srtp",
+  "rtc-stun",
+  "rtc-turn",
++ "rustc-hash",
+  "rustls",
+  "sansio",
+  "serde",
+- "serde_json",
+  "unicase",
+  "url",
+- "x509-parser 0.16.0",
++ "x509-parser",
+ ]
+ 
+ [[package]]
+ name = "rtc-crypto"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "404ea28682271626739dfb1f3a04e96c596490b948d7629d9e4651dd4ba6aaf3"
++checksum = "5d8d97cafd8fb9a76f0bfe73b42d80c32455d22eefaee2a37fba6d697f617d95"
+ dependencies = [
+- "aes 0.8.4",
++ "aes",
+  "ccm",
+  "ctr",
+- "hmac 0.12.1",
+- "md-5",
+- "rand 0.10.3",
++ "hmac",
++ "md-5 0.11.0",
++ "rand 0.10.5",
+  "ring",
+- "sha1 0.10.7",
++ "sha1 0.11.0",
+  "subtle",
+- "thiserror 2.0.21",
++ "thiserror",
+  "zeroize",
+ ]
+ 
+ [[package]]
+ name = "rtc-datachannel"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8d93dd81014535ff0134c0f19dbccfbae4d5ceb6010cf917c1a6056ea2c0d9bb"
++checksum = "f5129dead6a4aa6611775c35e97b108edd9f256f17d9f4f75968249a347c15ef"
+ dependencies = [
+  "bytes",
+  "log",
+@@ -3840,29 +3764,29 @@ dependencies = [
+ 
+ [[package]]
+ name = "rtc-dtls"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0a2fe5767d6caf61018d52189b3b8e37075799eeb81cd5ab452307c7e7ebd97e"
++checksum = "4435dc4ec580ec5faa26bd987deb1fbf60d8f77a4eaed4c12de385751ea796e9"
+ dependencies = [
+  "bytecheck",
+  "byteorder",
+  "bytes",
+- "der-parser 9.0.0",
++ "der-parser",
+  "log",
+- "pem 3.0.6",
++ "pem",
+  "rcgen",
+  "rkyv",
+  "rtc-crypto",
+  "rtc-shared",
+  "rustls",
+- "x509-parser 0.16.0",
++ "x509-parser",
+ ]
+ 
+ [[package]]
+ name = "rtc-ice"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "099984f1be120b2e5692f232f8cbb82e53f6b4261c5c2eeda5be6223ba1adaa9"
++checksum = "377f4a3207a4dfc3da18806b71e0903112142fc2a44c51567bfab2a47719cef7"
+ dependencies = [
+  "bytes",
+  "crc",
+@@ -3879,12 +3803,12 @@ dependencies = [
+ 
+ [[package]]
+ name = "rtc-interceptor"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "43e7df85d7aacf6e3f69bb922a6c9f83b2a29461038d06285df7642206df64cf"
++checksum = "bb6dc27ca0a2e7bcd96feaee466343719d03f8046c47258b0e139430cb941256"
+ dependencies = [
+  "log",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rtc-rtcp",
+  "rtc-rtp",
+  "rtc-shared",
+@@ -3893,9 +3817,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "rtc-mdns"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d86ac3cafd411bef81d70aff9d59d9520331b29970f7e361180da99e7a8b5a0d"
++checksum = "d84353697bb6e5b04b702b0b06cd91ced79d54fa79492dbd2c3fed02745d240a"
+ dependencies = [
+  "bytes",
+  "log",
+@@ -3906,23 +3830,23 @@ dependencies = [
+ 
+ [[package]]
+ name = "rtc-media"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a76840ad2aff52efeb16a613db26c16981841a6cf50907bff950884f00f9d9a9"
++checksum = "c87b5d2af1098319d7ffb9aa4cb0b95cf4e804a3362bfdd08950d001ddc94e6d"
+ dependencies = [
+  "byteorder",
+  "bytes",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rtc-rtp",
+  "rtc-shared",
+- "thiserror 2.0.21",
++ "thiserror",
+ ]
+ 
+ [[package]]
+ name = "rtc-rtcp"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "485aa259bdb68e550363c40c8dc30c1c453ddd80f0cf7224dd2d72dffd5e01c2"
++checksum = "35df8a8a88dae5dd557233af026278ecaa0d935a112b86292170dca13be3a662"
+ dependencies = [
+  "bytes",
+  "rtc-shared",
+@@ -3930,66 +3854,66 @@ dependencies = [
+ 
+ [[package]]
+ name = "rtc-rtp"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2a640f266927139a899a3a93b5cf4aa3626594ee2e5d26202b60930bb42cb445"
++checksum = "c161d753dcacdec9b8ad11b381ae55927cfb9b964ca133caa899b6aa4627e289"
+ dependencies = [
+  "bytes",
+  "memchr",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rtc-shared",
+  "serde",
+ ]
+ 
+ [[package]]
+ name = "rtc-sctp"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2eb430b379d90e7984306036d1646454a26b300c9c3256009eb8f7e0615e90b9"
++checksum = "5819c9bcf16e079d29c449cff1d26819f48986dcc0ca747215a70c3f9a776ac7"
+ dependencies = [
+  "bytes",
+  "crc32c",
+  "log",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rtc-shared",
+  "rustc-hash",
+  "slab",
+- "thiserror 2.0.21",
++ "thiserror",
+ ]
+ 
+ [[package]]
+ name = "rtc-sdp"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cd69b1ea06978e045f374ec19eb34177ee4e4f8349cc7d9c0b183683fa7b2d1f"
++checksum = "b507410cb9cee6c6712396044af299233b4800624b2ce0b6f68641348a36df75"
+ dependencies = [
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rtc-shared",
+  "url",
+ ]
+ 
+ [[package]]
+ name = "rtc-shared"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1250e81796ac6d3d67bd04ecdb891b8371ff97c8a2ce0a5a1c1321f2e12b657b"
++checksum = "a975993e542da47b32c6ef36631c6888cd4a82eeced1756a6e3b212f888719a3"
+ dependencies = [
+- "bitflags 1.3.2",
++ "bitflags 2.13.2",
+  "bytes",
+  "nix",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "serde",
+  "substring",
+- "thiserror 2.0.21",
++ "thiserror",
+  "url",
+  "winapi",
+ ]
+ 
+ [[package]]
+ name = "rtc-srtp"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cbb71f476c84763db0435bc47a598acb31abc5fdc6ca3fc84dcb274ed9b70155"
++checksum = "9897cb13293c8573e7e3ecbbd6166945073c8caec673f237d702bff4b79c36bb"
+ dependencies = [
+  "byteorder",
+  "bytes",
+@@ -4001,15 +3925,15 @@ dependencies = [
+ 
+ [[package]]
+ name = "rtc-stun"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1e59e5c70b7900f537ded24cfee5fa476e8fdc186b90ced528611e441f4063b4"
++checksum = "329a19478d83feb285918ba6941c3faba48db63289ac1509faff694918547e81"
+ dependencies = [
+  "base64 0.22.1",
+  "bytes",
+  "crc",
+  "lazy_static",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rtc-crypto",
+  "rtc-shared",
+  "sansio",
+@@ -4018,15 +3942,17 @@ dependencies = [
+ 
+ [[package]]
+ name = "rtc-turn"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c53078a0696df5a3a5e4947bc550c5e903b59803b252f1d39062d637ebd3d17e"
++checksum = "a0877bf323f45c88da283de19f00ddbbb746e4e097bff811da6bdb279211084e"
+ dependencies = [
+  "bytes",
+  "log",
++ "rcgen",
+  "rtc-crypto",
+  "rtc-shared",
+  "rtc-stun",
++ "rustls",
+  "sansio",
+ ]
+ 
+@@ -4074,9 +4000,9 @@ checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
+ 
+ [[package]]
+ name = "rustc-hash"
+-version = "2.1.3"
++version = "2.1.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
++checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+ 
+ [[package]]
+ name = "rustc_version"
+@@ -4121,10 +4047,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "rustls"
+-version = "0.23.46"
++version = "0.23.49"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
++checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
+ dependencies = [
++ "aws-lc-rs",
+  "log",
+  "once_cell",
+  "ring",
+@@ -4188,6 +4115,7 @@ version = "0.103.16"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281"
+ dependencies = [
++ "aws-lc-rs",
+  "ring",
+  "rustls-pki-types",
+  "untrusted",
+@@ -4650,33 +4578,13 @@ dependencies = [
+  "winapi-util",
+ ]
+ 
+-[[package]]
+-name = "thiserror"
+-version = "1.0.69"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+-dependencies = [
+- "thiserror-impl 1.0.69",
+-]
+-
+ [[package]]
+ name = "thiserror"
+ version = "2.0.21"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+ dependencies = [
+- "thiserror-impl 2.0.21",
+-]
+-
+-[[package]]
+-name = "thiserror-impl"
+-version = "1.0.69"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
++ "thiserror-impl",
+ ]
+ 
+ [[package]]
+@@ -4990,7 +4898,7 @@ dependencies = [
+  "log",
+  "rand 0.9.5",
+  "sha1 0.10.7",
+- "thiserror 2.0.21",
++ "thiserror",
+ ]
+ 
+ [[package]]
+@@ -5124,7 +5032,7 @@ checksum = "4a0e2d11620c50695fe12bbbfde96b3477fe606e7284c22d505c12ce51214514"
+ dependencies = [
+  "getrandom 0.4.3",
+  "js-sys",
+- "md-5",
++ "md-5 0.10.6",
+  "serde_core",
+  "wasm-bindgen",
+ ]
+@@ -5323,7 +5231,7 @@ dependencies = [
+  "log",
+  "mach2",
+  "memfd",
+- "object",
++ "object 0.40.0",
+  "once_cell",
+  "postcard",
+  "pulley-interpreter",
+@@ -5363,7 +5271,7 @@ dependencies = [
+  "hashbrown 0.17.1",
+  "indexmap",
+  "log",
+- "object",
++ "object 0.40.0",
+  "postcard",
+  "rustc-demangle",
+  "semver",
+@@ -5444,11 +5352,11 @@ dependencies = [
+  "gimli",
+  "itertools",
+  "log",
+- "object",
++ "object 0.40.0",
+  "pulley-interpreter",
+  "smallvec",
+  "target-lexicon",
+- "thiserror 2.0.21",
++ "thiserror",
+  "wasmparser 0.263.0",
+  "wasmtime-environ",
+  "wasmtime-internal-core",
+@@ -5499,7 +5407,7 @@ checksum = "2f4f72e4d5be23320ee4dd70c8020e6ce861a0fb2851e91be91cbc842debddf8"
+ dependencies = [
+  "cranelift-codegen",
+  "log",
+- "object",
++ "object 0.40.0",
+  "wasmtime-environ",
+ ]
+ 
+@@ -5539,10 +5447,10 @@ dependencies = [
+  "bytes",
+  "futures",
+  "libc",
+- "rand 0.10.3",
++ "rand 0.10.5",
+  "rustix",
+  "rustix-linux-procfs",
+- "thiserror 2.0.21",
++ "thiserror",
+  "tokio",
+  "tracing",
+  "url",
+@@ -5602,9 +5510,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "webpki-root-certs"
+-version = "1.0.11"
++version = "1.0.12"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e49d0e65abc00c142e8f9428da991da9f1a250c39be97459901eb12b9b49f62a"
++checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
+ dependencies = [
+  "rustls-pki-types",
+ ]
+@@ -5620,9 +5528,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "webrtc"
+-version = "0.21.1"
++version = "0.21.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b621e736302bef784948cc8d8099fd0a8fdb5757693c80a344ffbe38c49387d2"
++checksum = "5f2002ab11d130ba5a3a7e59c17c80a8b9d1e7e9cc77fed22e0e8c153a8729fe"
+ dependencies = [
+  "async-broadcast",
+  "async-channel",
+@@ -5633,6 +5541,7 @@ dependencies = [
+  "log",
+  "quinn-udp",
+  "rtc",
++ "socket2",
+  "tokio",
+ ]
+ 
+@@ -5696,7 +5605,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+ dependencies = [
+  "windows-implement",
+  "windows-interface",
+- "windows-link",
++ "windows-link 0.2.1",
+  "windows-result",
+  "windows-strings",
+ ]
+@@ -5708,7 +5617,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
+ dependencies = [
+  "windows-core",
+- "windows-link",
++ "windows-link 0.2.1",
+  "windows-threading",
+ ]
+ 
+@@ -5740,6 +5649,12 @@ version = "0.2.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+ 
++[[package]]
++name = "windows-link"
++version = "0.101.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
++
+ [[package]]
+ name = "windows-numerics"
+ version = "0.3.1"
+@@ -5747,7 +5662,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
+ dependencies = [
+  "windows-core",
+- "windows-link",
++ "windows-link 0.2.1",
+ ]
+ 
+ [[package]]
+@@ -5756,7 +5671,7 @@ version = "0.4.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+ dependencies = [
+- "windows-link",
++ "windows-link 0.2.1",
+ ]
+ 
+ [[package]]
+@@ -5765,7 +5680,7 @@ version = "0.5.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+ dependencies = [
+- "windows-link",
++ "windows-link 0.2.1",
+ ]
+ 
+ [[package]]
+@@ -5783,7 +5698,16 @@ version = "0.61.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+ dependencies = [
+- "windows-link",
++ "windows-link 0.2.1",
++]
++
++[[package]]
++name = "windows-sys"
++version = "0.101.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
++dependencies = [
++ "windows-link 0.101.0",
+ ]
+ 
+ [[package]]
+@@ -5808,7 +5732,7 @@ version = "0.2.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+ dependencies = [
+- "windows-link",
++ "windows-link 0.2.1",
+ ]
+ 
+ [[package]]
+@@ -5882,9 +5806,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "wit-bindgen-core"
+-version = "0.64.0"
++version = "0.64.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3c6867b6847414aa0a615dde361dacb9b575ea1feff3934e90a9c55b363a36d1"
++checksum = "f47b523ab185873fcbfdad6782663bbf88288a54629c54b98e469d47e8b5e72a"
+ dependencies = [
+  "anyhow",
+  "heck",
+@@ -6017,20 +5941,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+ 
+ [[package]]
+-name = "x509-parser"
+-version = "0.16.0"
++name = "x25519-dalek"
++version = "3.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fcbc162f30700d6f3f82a24bf7cc62ffe7caea42c0b2cba8bf7f3ae50cf51f69"
++checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
+ dependencies = [
+- "asn1-rs 0.6.2",
+- "data-encoding",
+- "der-parser 9.0.0",
+- "lazy_static",
+- "nom",
+- "oid-registry 0.7.1",
+- "rusticata-macros",
+- "thiserror 1.0.69",
+- "time",
++ "curve25519-dalek",
++ "rand_core 0.10.1",
+ ]
+ 
+ [[package]]
+@@ -6039,15 +5956,15 @@ version = "0.18.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
+ dependencies = [
+- "asn1-rs 0.7.2",
++ "asn1-rs",
+  "data-encoding",
+- "der-parser 10.0.0",
++ "der-parser",
+  "lazy_static",
+  "nom",
+- "oid-registry 0.8.1",
++ "oid-registry",
+  "ring",
+  "rusticata-macros",
+- "thiserror 2.0.21",
++ "thiserror",
+  "time",
+ ]
+ 
+@@ -6186,9 +6103,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "zip"
+-version = "9.8.2"
++version = "9.10.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce"
++checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
+ dependencies = [
+  "constant_time_eq",
+  "crc32fast",
+@@ -6217,9 +6134,9 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+ 
+ [[package]]
+ name = "zrip"
+-version = "0.8.29"
++version = "0.8.37"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d886ee8c071aed87a037634815bf1b77d66ec90e02122bc031166f4b218bb291"
++checksum = "12875274b0a63f7a3de4b72d78884bbbce292260f4b9263a67a9229dc836f279"
+ dependencies = [
+  "zrip-core",
+  "zrip-decode",
+@@ -6228,15 +6145,15 @@ dependencies = [
+ 
+ [[package]]
+ name = "zrip-core"
+-version = "0.14.4"
++version = "0.14.7"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5f6ea7ccd7799d815353fb360e6d2d21207001d58f0a7c02ec9e45d95fe60ae4"
++checksum = "e844454a6c680b855f29249030f9720e692571916eafdcf588fa8a50bc7354a0"
+ 
+ [[package]]
+ name = "zrip-decode"
+-version = "0.8.22"
++version = "0.8.27"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "89ced3ea49c7e49b32b675294304987c3481f2f7b19f3c60ff6b1e4b73eb2ffd"
++checksum = "4c09a43cbae5bad296f5e4f1960f91a78fc8273ff64afad8e69d13eb63b9a657"
+ dependencies = [
+  "fearless_simd",
+  "zrip-core",
+@@ -6244,9 +6161,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "zrip-encode"
+-version = "0.10.6"
++version = "0.10.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "26cf89a0e00fb1e421a0e1b911cdf593178affc2cbcffae62b6dea25089e6fca"
++checksum = "9da2c55532dbf13078afbebe13275deedfca52a509ae6009d53eff22d129e9eb"
+ dependencies = [
+  "fearless_simd",
+  "zrip-core",
+diff --git a/rust/Cargo.toml b/rust/Cargo.toml
+index 42ac37c9dc1e328a10fa5b4e116586a5557e11b1..20d7f5f7a815eac2e8620f0e99ee8db8d9afefe6 100644
+--- a/rust/Cargo.toml
++++ b/rust/Cargo.toml
+@@ -34,12 +34,12 @@ ureq = { version = "3", features = ["json"] }
+ sha2 = { version = "=0.11.0", default-features = false, features = ["oid"] }
+ 
+ [dev-dependencies]
+-pumpkin = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", branch = "master", package = "pumpkin-core" }
+-pumpkin-config = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", branch = "master", package = "pumpkin-config" }
+-pumpkin-data = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", branch = "master", package = "pumpkin-data" }
+-pumpkin-protocol = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", branch = "master", package = "pumpkin-protocol" }
+-pumpkin-util = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", branch = "master", package = "pumpkin-util" }
+-pumpkin-wasm-host = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", branch = "master", package = "pumpkin-wasm-host", features = ["v0_2"] }
++pumpkin = { path = "../../pumpkin/crates/pumpkin-core", package = "pumpkin-core" }
++pumpkin-config = { path = "../../pumpkin/crates/pumpkin-config", package = "pumpkin-config" }
++pumpkin-data = { path = "../../pumpkin/crates/pumpkin-data", package = "pumpkin-data" }
++pumpkin-protocol = { path = "../../pumpkin/crates/pumpkin-protocol", package = "pumpkin-protocol" }
++pumpkin-util = { path = "../../pumpkin/crates/pumpkin-util", package = "pumpkin-util" }
++pumpkin-wasm-host = { path = "../../pumpkin/crates/pumpkin-wasm-host", package = "pumpkin-wasm-host" }
+ tempfile = "3"
+ arc-swap = "1.9"
+ tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+diff --git a/rust/build/wit_enums.rs b/rust/build/wit_enums.rs
+index b81dc824b57a49cd62ef7aebf142d077f96d207e..ee4a7b9384272415c61e6b5b4bf62c30f6e22e7b 100644
+--- a/rust/build/wit_enums.rs
++++ b/rust/build/wit_enums.rs
+@@ -150,7 +150,7 @@ fn kebab_to_upper_camel(kebab: &str) -> String {
+ }
+ 
+ pub fn setup_wit_enums(base: &Path) {
+-    let wit_dir = base.join("../../Pumpkin/crates/pumpkin-plugin-wit/v0.2");
++    let wit_dir = base.join("../../pumpkin/crates/pumpkin-plugin-wit/v0.2");
+     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+     let mut code = String::with_capacity(128 * 1024);
+ 
+diff --git a/rust/src/config/patchbukkit.rs b/rust/src/config/patchbukkit.rs
+index 8c1d98108a4f015e00e9dfecd0d2ca5dbfe27964..9541be6a73fe435cc81af7de5d23fd706723302d 100644
+--- a/rust/src/config/patchbukkit.rs
++++ b/rust/src/config/patchbukkit.rs
+@@ -131,8 +131,8 @@ pub struct PaperConfig {
+     pub auto_download: bool,
+ }
+ 
+-pub const DEFAULT_PAPER_VERSION: &str = "26.3";
+-pub const DEFAULT_PAPER_BUILD: u32 = 205;
++pub const DEFAULT_PAPER_VERSION: &str = "26.4.1";
++pub const DEFAULT_PAPER_BUILD: u32 = 91;
+ 
+ fn default_paper_version() -> String {
+     DEFAULT_PAPER_VERSION.to_string()
+@@ -231,8 +231,8 @@ debug-bridge = false
+ [paper]
+ # The Paper server is downloaded from PaperMC and patched locally on first start.
+ # It must target the same Minecraft version as Pumpkin.
+-# version = "26.3"
+-# build = 205
++version = "26.4.1"
++build = 91
+ 
+ # Download Paper automatically if it is not installed yet
+ auto-download = true
+diff --git a/rust/src/directories.rs b/rust/src/directories.rs
+index cf994c00a74d56bb2b3ac0cc257f09c03abdfb80..52f2f0f638663bfb64e14064dbb5f3bccf1a4ffe 100644
+--- a/rust/src/directories.rs
++++ b/rust/src/directories.rs
+@@ -16,24 +16,31 @@ pub struct PatchBukkitDirectories {
+     pub paper_runtime: PathBuf,
+ }
+ 
+-pub fn get_base_directory(context: &WitContext) -> Result<PathBuf, String> {
+-    let data_folder = std::path::absolute(PathBuf::from(context.get_data_folder()))
++fn server_root(data_folder: &Path) -> Result<PathBuf, String> {
++    let data_folder = std::path::absolute(data_folder)
+         .map_err(|_| "Failed to get absolute directory from relative")?;
+-    let server_root = data_folder
+-        .parent()
+-        .ok_or("Failed to determine server root from PatchBukkit data folder")?;
+-    Ok(server_root.join("patchbukkit"))
++    if let Some(plugins) = data_folder
++        .ancestors()
++        .find(|path| path.file_name().is_some_and(|name| name == "plugins"))
++    {
++        return plugins.parent().map(Path::to_path_buf)
++            .ok_or_else(|| "Failed to determine server root from PatchBukkit data folder".into());
++    }
++    data_folder.parent().map(Path::to_path_buf)
++        .ok_or_else(|| "Failed to determine server root from PatchBukkit data folder".into())
++}
++
++pub fn get_base_directory(context: &WitContext) -> Result<PathBuf, String> {
++    let data_folder = PathBuf::from(context.get_data_folder());
++    Ok(server_root(&data_folder)?.join("patchbukkit"))
+ }
+ 
+ pub fn setup_directories(
+     context: &WitContext,
+     plugins_dir_name: &str,
+ ) -> Result<PatchBukkitDirectories, String> {
+-    let data_folder = std::path::absolute(PathBuf::from(context.get_data_folder()))
+-        .map_err(|_| "Failed to get absolute directory from relative")?;
+-    let server_root = data_folder
+-        .parent()
+-        .ok_or("Failed to determine server root from PatchBukkit data folder")?;
++    let data_folder = PathBuf::from(context.get_data_folder());
++    let server_root = server_root(&data_folder)?;
+     let base = server_root.join("patchbukkit");
+ 
+     let plugins = if Path::new(plugins_dir_name).is_absolute() {
+@@ -89,3 +96,21 @@ pub fn setup_directories(
+         paper_runtime,
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::server_root;
++
++    #[test]
++    fn native_plugin_data_stays_under_the_server_root() {
++        let root = std::env::temp_dir().join("patchbukkit-test-server");
++        assert_eq!(server_root(&root.join("plugins/data/patchbukkit")).unwrap(), root);
++        assert_eq!(server_root(&root.join("plugins/patchbukkit")).unwrap(), root);
++    }
++
++    #[test]
++    fn guest_data_path_uses_its_parent() {
++        let root = std::env::temp_dir().join("patchbukkit-test-server");
++        assert_eq!(server_root(&root.join("data")).unwrap(), root);
++    }
++}
+diff --git a/rust/src/events/handler.rs b/rust/src/events/handler.rs
+index 039a58d658274c77615e2f4261440ce5c6b6d9d5..ca3464124d7c362fb302a8c3d48313840dd547cd 100644
+--- a/rust/src/events/handler.rs
++++ b/rust/src/events/handler.rs
+@@ -1841,7 +1841,7 @@ pub fn handle_wit_event(event_id: u32, server: &WitServer, event: &WitEvent) {
+                 data.cancelled = resp.cancelled;
+             }
+             if blocking {
+-                let _ = event.set_block_piston_extend(&data);
++                let _ = event.set_block_piston_extend(data);
+             }
+         }
+         WitEventType::BlockPistonRetract => {
+@@ -1858,7 +1858,7 @@ pub fn handle_wit_event(event_id: u32, server: &WitServer, event: &WitEvent) {
+                 data.cancelled = resp.cancelled;
+             }
+             if blocking {
+-                let _ = event.set_block_piston_retract(&data);
++                let _ = event.set_block_piston_retract(data);
+             }
+         }
+         WitEventType::NotePlay => {
+@@ -2410,7 +2410,7 @@ pub fn handle_wit_event(event_id: u32, server: &WitServer, event: &WitEvent) {
+                 data.cancelled = resp.cancelled;
+             }
+             if blocking {
+-                let _ = event.set_inventory_move_item(&data);
++                let _ = event.set_inventory_move_item(data);
+             }
+         }
+         WitEventType::InventoryPickupItem => {
+@@ -3358,7 +3358,7 @@ pub fn handle_wit_event(event_id: u32, server: &WitServer, event: &WitEvent) {
+                 }
+             }
+             if blocking {
+-                let _ = event.set_entity_damage_by_block(&data);
++                let _ = event.set_entity_damage_by_block(data);
+             }
+         }
+         WitEventType::EntityDamageByEntity => {
+@@ -3382,7 +3382,7 @@ pub fn handle_wit_event(event_id: u32, server: &WitServer, event: &WitEvent) {
+                 }
+             }
+             if blocking {
+-                let _ = event.set_entity_damage_by_entity(&data);
++                let _ = event.set_entity_damage_by_entity(data);
+             }
+         }
+         WitEventType::EntityDropItem => {
+diff --git a/rust/src/java/jvm/worker.rs b/rust/src/java/jvm/worker.rs
+index 2ceb8c01874414e3caa435cda7800b17964d1fe0..be598be80c11560afbffa2b5924422916dc30898 100644
+--- a/rust/src/java/jvm/worker.rs
++++ b/rust/src/java/jvm/worker.rs
+@@ -302,6 +302,35 @@ pub fn fire_event_direct(payload: JvmEventPayload, plugin: String) -> Option<Fir
+     }
+ }
+ 
++/// Runs a Bukkit generator phase on a Java-attached thread; generation is thread-safe by contract.
++pub fn dispatch_generation(request: &[u8]) -> Option<Vec<u8>> {
++    let jvm = GLOBAL_JVM.get()?;
++    let result = jvm.attach_current_thread(|env| -> anyhow::Result<Option<Vec<u8>>> {
++        THREAD_ATTACHED.with(|flag| flag.set(true));
++        let bytes = env.byte_array_from_slice(request)?;
++        let value = match env.call_static_method(
++            jni::jni_str!("org/patchbukkit/bootstrap/GeneratorBridge"),
++            jni::jni_str!("generate"),
++            jni::jni_sig!("([B)[B"),
++            &[(&bytes).into()],
++        ) {
++            Ok(value) => value,
++            Err(error) => {
++                if env.exception_check() { env.exception_describe(); env.exception_clear(); }
++                return Err(error.into());
++            }
++        };
++        let object = value.l()?;
++        if object.is_null() { return Ok(None); }
++        let array = jni::objects::JByteArray::cast_local(env, object)?;
++        Ok(Some(env.convert_byte_array(&array)?))
++    });
++    match result {
++        Ok(value) => value,
++        Err(error) => { tracing::warn!("Failed to dispatch Bukkit generator phase: {error}"); None }
++    }
++}
++
+ /// Dispatches `ServerTickStartEvent` on Pumpkin's ticker thread without deadlocking when another
+ /// thread currently holds `PRIMARY_LOCK` (e.g. a synchronous command awaiting an async scheduled task).
+ ///
+@@ -625,7 +654,10 @@ impl JvmWorker {
+             .option("--add-opens=java.base/java.lang.reflect=ALL-UNNAMED")
+             .option("--add-opens=java.base/jdk.internal.vm=ALL-UNNAMED")
+             .option("--add-opens=java.management/sun.management=ALL-UNNAMED")
+-            .option("-Dcom.google.protobuf.useUnsafe=false");
++            .option("-Dcom.google.protobuf.useUnsafe=false")
++            // The JVM lives inside Pumpkin: without -Xrs it takes SIGTERM/SIGINT and exits the
++            // process before Pumpkin's own shutdown saves the world and level.dat.
++            .option("-Xrs");
+ 
+         if let Some(ref agent_jar) = patchbukkit_jar {
+             builder = builder.option(format!("-javaagent:{}", agent_jar.to_string_lossy()));
+diff --git a/rust/src/java/native_callbacks/events.rs b/rust/src/java/native_callbacks/events.rs
+index d9e9f72e81ad95f732e9bf01c134f70e8020c2e2..0965c314168ee90aa5fcedf2bae242b023d13429 100644
+--- a/rust/src/java/native_callbacks/events.rs
++++ b/rust/src/java/native_callbacks/events.rs
+@@ -335,7 +335,6 @@ pub fn ffi_native_bridge_register_event_impl(request: RegisterEventRequest) -> O
+             PlayerChangeWorld,
+         ],
+         "org.bukkit.event.player.PlayerChannelEvent" => [
+-            PlayerChannel,
+             PlayerRegisterChannel,
+             PlayerUnregisterChannel,
+         ],
+diff --git a/rust/src/java/native_callbacks/fast_path.rs b/rust/src/java/native_callbacks/fast_path.rs
+index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..81bc251bf23d6aa402e1d05dc764b1877f2da922 100644
+--- a/rust/src/java/native_callbacks/fast_path.rs
++++ b/rust/src/java/native_callbacks/fast_path.rs
+@@ -30,16 +30,7 @@ fn find_world_by_pair(world_msb: i64, world_lsb: i64) -> Option<WitWorld> {
+     let ctx = CALLBACK_CONTEXT.get()?;
+     let target = uuid::Uuid::from_u64_pair(world_msb as u64, world_lsb as u64);
+     let worlds = ctx.server.get_all_worlds();
+-    let mut fallback = None;
+-    for world in worlds {
+-        if from_wit_uuid(world.get_uuid()) == target {
+-            return Some(world);
+-        }
+-        if fallback.is_none() {
+-            fallback = Some(world);
+-        }
+-    }
+-    fallback
++    worlds.into_iter().find(|world| from_wit_uuid(world.get_uuid()) == target)
+ }
+ 
+ /// Whether `PacketReceivedEvent` and `PacketSentEvent` have been registered with Pumpkin.
+diff --git a/rust/src/java/native_callbacks/generator.rs b/rust/src/java/native_callbacks/generator.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c6b233c7af33815c3657a7f715f3c6f0266ba91a
+--- /dev/null
++++ b/rust/src/java/native_callbacks/generator.rs
+@@ -0,0 +1,187 @@
++use std::{collections::{BTreeMap, HashMap}, sync::{LazyLock, Mutex, atomic::{AtomicU32, Ordering}}};
++
++use prost::Message;
++
++use crate::{
++    java::{jvm::worker::dispatch_generation, native_callbacks::{CALLBACK_CONTEXT, world::{find_world_exact, named_nbt_to_unnamed, unnamed_nbt_to_named}}},
++    proto::patchbukkit::{common::Uuid as ProtoUuid, world::{ConfigureWorldGeneratorRequest, GeneratorBlockEntity, GeneratorNeighbor, GeneratorRequest, GeneratorResponse, GeneratorState}},
++    wit::{format_block_state_id, parse_block_state_id, wit_world::{ChunkBuffer, GenerationPhase, GeneratorPhases, OverlayPhases, PhaseMode}},
++};
++
++static NEXT_GENERATOR: AtomicU32 = AtomicU32::new(1);
++static GENERATORS: LazyLock<Mutex<HashMap<u32, uuid::Uuid>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
++
++pub fn ffi_native_bridge_configure_world_generator_impl(request: ConfigureWorldGeneratorRequest) -> Option<()> {
++    let uuid = uuid::Uuid::parse_str(&request.world_uuid?.value).ok()?;
++    let world = find_world_exact(uuid)?;
++    let mut generators = GENERATORS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    let id = if let Some((&id, _)) = generators.iter().find(|(_, current)| **current == uuid) {
++        id
++    } else {
++        let id = NEXT_GENERATOR.fetch_add(1, Ordering::Relaxed);
++        generators.insert(id, uuid);
++        id
++    };
++    drop(generators);
++    let _yield = crate::java::jvm::worker::PrimaryLockYieldGuard::enter();
++    let phases = GeneratorPhases {
++        biomes: if request.has_biome_provider { PhaseMode::Custom } else { PhaseMode::Vanilla },
++        noise: if request.has_generator { PhaseMode::Custom } else { PhaseMode::Vanilla },
++        surface: if request.has_generator { PhaseMode::Custom } else { PhaseMode::Vanilla },
++        carvers: if request.has_generator { PhaseMode::Custom } else { PhaseMode::Vanilla },
++        features: if request.has_generator || request.has_populators { PhaseMode::Custom } else { PhaseMode::Vanilla },
++        vanilla_structures: true,
++    };
++    let mut vanilla_before = OverlayPhases::empty();
++    if request.vanilla_noise { vanilla_before |= OverlayPhases::NOISE; }
++    if request.vanilla_surface { vanilla_before |= OverlayPhases::SURFACE; }
++    if request.vanilla_caves { vanilla_before |= OverlayPhases::CARVERS; }
++    if request.vanilla_decorations { vanilla_before |= OverlayPhases::FEATURES; }
++    if request.has_generator || request.has_populators {
++        world.set_chunk_generator_with_dynamic_phases(id, phases, vanilla_before);
++    } else {
++        world.set_chunk_generator_with_phases(id, phases, vanilla_before);
++    }
++    Some(())
++}
++
++pub fn unregister_world_generator(uuid: uuid::Uuid) {
++    if let Ok(mut generators) = GENERATORS.lock() {
++        generators.retain(|_, current| *current != uuid);
++    }
++}
++
++fn biome_id(name: &str) -> Option<u8> {
++    let key = if name.contains(':') { name.to_owned() } else { format!("minecraft:{name}") };
++    CALLBACK_CONTEXT.get()?.server.get_biome_raw_id(&key)
++}
++
++pub fn handle_generate_phase(generator_id: u32, phase: GenerationPhase, chunk: ChunkBuffer) {
++    const QUERY: u32 = 1 << 31;
++    const STRUCTURES: u32 = 1 << 30;
++    const MOBS: u32 = 1 << 29;
++    let world_uuid = GENERATORS.lock().ok().and_then(|generators| generators.get(&(generator_id & !(QUERY | STRUCTURES | MOBS))).copied());
++    let Some(world_uuid) = world_uuid else { return; };
++    let phase_id = match phase {
++        GenerationPhase::Biomes => 0,
++        GenerationPhase::Noise => 1,
++        GenerationPhase::Surface => 2,
++        GenerationPhase::Carvers => 3,
++        GenerationPhase::Features => 4,
++    };
++    if generator_id & QUERY != 0 {
++        let request = GeneratorRequest {
++            world_uuid: Some(ProtoUuid { value: world_uuid.to_string() }),
++            phase: if generator_id & STRUCTURES != 0 { 105 } else if generator_id & MOBS != 0 { 106 } else { 100 + phase_id },
++            chunk_x: chunk.get_x(), chunk_z: chunk.get_z(), min_y: chunk.get_min_y(), height: chunk.get_height(),
++            ..Default::default()
++        };
++        if let Some(response) = dispatch_generation(&request.encode_to_vec()).and_then(|bytes| GeneratorResponse::decode(bytes.as_slice()).ok()) {
++            chunk.set_generation_flag(response.run_vanilla);
++        }
++        return;
++    }
++    let mut states = if phase_id == 0 { Vec::new() } else { chunk.get_block_states() };
++    let mut palette = BTreeMap::new();
++    for bytes in states.chunks_exact(2) {
++        let id = u16::from_be_bytes([bytes[0], bytes[1]]);
++        palette.entry(id).or_insert_with(|| format_block_state_id(id));
++    }
++    let mut biomes = chunk.get_biomes();
++    let names = biomes.iter().map(|id| CALLBACK_CONTEXT.get().and_then(|ctx| ctx.server.get_biome_name(*id)).unwrap_or_default()).collect();
++    let parameters = find_world_exact(world_uuid).map(|world| world.get_biome_parameters(chunk.get_x(), chunk.get_z())).unwrap_or_default();
++    let mut neighbors = Vec::new();
++    let mut block_entities = Vec::new();
++    if phase_id == 4 {
++        for (x, y, z, nbt) in chunk.get_block_entities() {
++            block_entities.push(GeneratorBlockEntity { x: u32::from(x), y, z: u32::from(z), nbt: unnamed_nbt_to_named(&nbt), ..Default::default() });
++        }
++        for dx in -1..=1 { for dz in -1..=1 {
++            if dx == 0 && dz == 0 { continue; }
++            let states = chunk.get_neighbor_states(dx, dz);
++            if states.is_empty() { continue; }
++            for bytes in states.chunks_exact(2) {
++                let id = u16::from_be_bytes([bytes[0], bytes[1]]);
++                palette.entry(id).or_insert_with(|| format_block_state_id(id));
++            }
++            let biomes = chunk.get_neighbor_biomes(dx, dz).iter().map(|id| CALLBACK_CONTEXT.get().and_then(|ctx| ctx.server.get_biome_name(*id)).unwrap_or_default()).collect();
++            for (x, y, z, nbt) in chunk.get_neighbor_block_entities(dx, dz) {
++                block_entities.push(GeneratorBlockEntity { chunk_x: dx, chunk_z: dz, x: u32::from(x), y, z: u32::from(z), nbt: unnamed_nbt_to_named(&nbt) });
++            }
++            neighbors.push(GeneratorNeighbor { chunk_x: dx, chunk_z: dz, states, biomes });
++        } }
++    }
++    let request = GeneratorRequest {
++        world_uuid: Some(ProtoUuid { value: world_uuid.to_string() }),
++        phase: phase_id,
++        chunk_x: chunk.get_x(),
++        chunk_z: chunk.get_z(),
++        min_y: chunk.get_min_y(),
++        height: chunk.get_height(),
++        states: states.clone(),
++        palette: palette.into_iter().map(|(id, state)| GeneratorState { id: u32::from(id), state }).collect(),
++        biomes: names,
++        parameters,
++        neighbors,
++        block_entities,
++    };
++    let Some(response) = dispatch_generation(&request.encode_to_vec()).and_then(|bytes| GeneratorResponse::decode(bytes.as_slice()).ok()) else { return; };
++    if phase_id == 0 {
++        if response.biomes.len() == (request.height as usize / 4) * 16 {
++            let mut biomes = Vec::with_capacity(response.biomes.len());
++            for name in response.biomes {
++                if let Some(id) = biome_id(&name) { biomes.push(id); } else { return; }
++            }
++            chunk.set_biomes(&biomes);
++        }
++        return;
++    }
++    let mut neighbor_states = request.neighbors.iter().map(|neighbor| ((neighbor.chunk_x, neighbor.chunk_z), (neighbor.states.clone(), chunk.get_neighbor_biomes(neighbor.chunk_x, neighbor.chunk_z)))).collect::<HashMap<_, _>>();
++    let mut changed = false;
++    let mut changed_neighbors = std::collections::HashSet::new();
++    for change in response.blocks {
++        let index = change.index as usize * 2;
++        let states = if change.chunk_x == 0 && change.chunk_z == 0 { &mut states } else if let Some((states, _)) = neighbor_states.get_mut(&(change.chunk_x, change.chunk_z)) { states } else { continue; };
++        if index + 2 <= states.len() {
++            let id = parse_block_state_id(&change.state);
++            if states[index..index + 2] != id.to_be_bytes() {
++                states[index..index + 2].copy_from_slice(&id.to_be_bytes());
++                if change.chunk_x == 0 && change.chunk_z == 0 { changed = true; } else { changed_neighbors.insert((change.chunk_x, change.chunk_z)); }
++            }
++        }
++    }
++    if changed { chunk.set_block_states(&states); }
++    if (phase_id == 2 || phase_id == 4) && !response.biome_changes.is_empty() {
++        let mut changed = false;
++        for change in response.biome_changes {
++            let index = change.index as usize;
++            if index >= request.height as usize * 256 { continue; }
++            let y = index / 256;
++            let z = (index / 16) % 16;
++            let x = index % 16;
++            let quart = (y / 4) * 16 + (z / 4) * 4 + x / 4;
++            let target = if change.chunk_x == 0 && change.chunk_z == 0 { &mut biomes } else if let Some((_, biomes)) = neighbor_states.get_mut(&(change.chunk_x, change.chunk_z)) { biomes } else { continue; };
++            if let Some(id) = biome_id(&change.biome) && let Some(current) = target.get_mut(quart) && *current != id {
++                *current = id;
++                if change.chunk_x == 0 && change.chunk_z == 0 { changed = true; } else { changed_neighbors.insert((change.chunk_x, change.chunk_z)); }
++            }
++        }
++        if changed { chunk.set_biomes(&biomes); }
++    }
++    for (position, (states, biomes)) in neighbor_states {
++        if changed_neighbors.contains(&position) {
++            chunk.set_neighbor_states(position.0, position.1, &states);
++            chunk.set_neighbor_biomes(position.0, position.1, &biomes);
++        }
++    }
++    let mut center_entities = Vec::new();
++    let mut neighbor_entities = HashMap::<(i32, i32), Vec<(u8, i32, u8, Vec<u8>)>>::new();
++    for entity in response.block_entities {
++        if entity.x >= 16 || entity.z >= 16 { continue; }
++        let data = (entity.x as u8, entity.y, entity.z as u8, named_nbt_to_unnamed(&entity.nbt));
++        if entity.chunk_x == 0 && entity.chunk_z == 0 { center_entities.push(data); }
++        else { neighbor_entities.entry((entity.chunk_x, entity.chunk_z)).or_default().push(data); }
++    }
++    if !center_entities.is_empty() { chunk.set_block_entities(&center_entities); }
++    for ((x, z), entities) in neighbor_entities { chunk.set_neighbor_block_entities(x, z, &entities); }
++}
+diff --git a/rust/src/java/native_callbacks/mod.rs b/rust/src/java/native_callbacks/mod.rs
+index 42da08dd8c73062505ce83242328cedb61444e1d..aa7c722507a12bd97eaff85d0d0bf6df2f845f4c 100644
+--- a/rust/src/java/native_callbacks/mod.rs
++++ b/rust/src/java/native_callbacks/mod.rs
+@@ -56,6 +56,9 @@ pub use server::*;
+ pub mod fast_path;
+ pub use fast_path::*;
+ 
++pub mod generator;
++pub use generator::*;
++
+ pub(crate) static CALLBACK_CONTEXT: OnceLock<CallbackContext> = OnceLock::new();
+ 
+ pub(crate) struct CallbackContext {
+diff --git a/rust/src/java/native_callbacks/server.rs b/rust/src/java/native_callbacks/server.rs
+index 80179ca6264a27007375e0fd83422c98bf54651e..fd13fb5b096ea3fea8edf4d865130ad1a966ab9a 100644
+--- a/rust/src/java/native_callbacks/server.rs
++++ b/rust/src/java/native_callbacks/server.rs
+@@ -418,7 +418,7 @@ pub fn ffi_native_bridge_create_world_impl(
+     };
+ 
+     let _yield = crate::java::jvm::worker::PrimaryLockYieldGuard::enter();
+-    let world = ctx.server.create_world(&name, dim);
++    let world = ctx.server.create_world_with_seed(&name, dim, Some(request.seed));
+     drop(_yield);
+     let world_uuid = from_wit_uuid(world.get_uuid());
+     Some(CreateWorldResponse {
+@@ -435,7 +435,17 @@ pub fn ffi_native_bridge_unload_world_impl(
+ ) -> Option<UnloadWorldResponse> {
+     let ctx = CALLBACK_CONTEXT.get()?;
+     let _yield = crate::java::jvm::worker::PrimaryLockYieldGuard::enter();
+-    let success = ctx.server.unload_world(&request.world_name).is_ok();
++    let name = request.world_uuid.as_ref()
++        .and_then(|p| uuid::Uuid::parse_str(&p.value).ok())
++        .and_then(|id| ctx.server.get_all_worlds().into_iter().find(|w| from_wit_uuid(w.get_uuid()) == id))
++        .map_or(request.world_name.clone(), |world| world.get_name());
++    if request.save && let Some(world) = ctx.server.get_world_by_name(&name) {
++        let _ = world.save();
++    }
++    let success = ctx.server.unload_world(&name).is_ok();
++    if success && let Some(uuid) = request.world_uuid.as_ref().and_then(|p| uuid::Uuid::parse_str(&p.value).ok()) {
++        crate::java::native_callbacks::generator::unregister_world_generator(uuid);
++    }
+     Some(UnloadWorldResponse { success })
+ }
+ 
+diff --git a/rust/src/java/native_callbacks/world.rs b/rust/src/java/native_callbacks/world.rs
+index 19340a3d3eb470ea3dcc038f645a46459892f6fe..eaf5981b907cb941da55f890803c6f01fbda04d1 100644
+--- a/rust/src/java/native_callbacks/world.rs
++++ b/rust/src/java/native_callbacks/world.rs
+@@ -9,7 +9,9 @@ use crate::{
+     proto::patchbukkit::{
+         common::{EmptyRequest, Uuid as ProtoUuid},
+         world::{
+-            ChunkCoordProto, CreateWorldExplosionRequest, EntitySummaryProto, GetBiomeRequest,
++            ChunkCoordProto, ChunkSectionData, CreateWorldExplosionRequest, EntitySummaryProto, GetBiomeRequest,
++            GetChunkSectionRequest, SetChunkSectionRequest, RefreshChunkRequest, RefreshChunkResponse,
++            GetBiomeIdRequest, GetBiomeIdResponse,
+             GetBiomeResponse, GetBlockDataRequest, GetBlockDataResponse, GetBlockEntityNbtRequest,
+             GetBlockEntityNbtResponse, GetForceLoadedChunksRequest, GetForceLoadedChunksResponse,
+             GetHighestBlockYRequest, GetHighestBlockYResponse, GetLightLevelRequest,
+@@ -24,7 +26,7 @@ use crate::{
+         },
+     },
+     wit::{
+-        ALL_GAME_RULE, WitBlockFlags, WitBlockPos, WitEntityType, WitExplosionInteraction,
++        ALL_GAME_RULE, WitBlockFlags, WitBlockPos, WitChunkSectionData, WitEntityType, WitExplosionInteraction,
+         WitGameRule, WitGameRuleValue, WitHeightmapType, WitParticle, WitWorld, WitWorldDifficulty,
+         WitWorldSpawnLocation, biome_to_name, entity_type_from_name, entity_type_to_name,
+         format_block_state, from_wit_uuid, game_rule_from_name, parse_block_state_id,
+@@ -34,7 +36,7 @@ use crate::{
+ 
+ pub(crate) fn find_world(world_uuid_proto: Option<&ProtoUuid>) -> Option<WitWorld> {
+     let ctx = CALLBACK_CONTEXT.get()?;
+-    let target = world_uuid_proto.and_then(|p| uuid::Uuid::parse_str(&p.value).ok());
++    let target = if let Some(p) = world_uuid_proto { Some(uuid::Uuid::parse_str(&p.value).ok()?) } else { None };
+     let mut fallback = None;
+     for world in ctx.server.get_all_worlds() {
+         if let Some(target_uuid) = target
+@@ -42,7 +44,7 @@ pub(crate) fn find_world(world_uuid_proto: Option<&ProtoUuid>) -> Option<WitWorl
+         {
+             return Some(world);
+         }
+-        if fallback.is_none() {
++        if target.is_none() && fallback.is_none() {
+             fallback = Some(world);
+         }
+     }
+@@ -249,6 +251,33 @@ pub fn ffi_native_bridge_set_block_data_impl(request: SetBlockDataRequest) -> Op
+     Some(())
+ }
+ 
++pub fn ffi_native_bridge_get_chunk_section_impl(request: GetChunkSectionRequest) -> Option<ChunkSectionData> {
++    let world = find_world(request.world_uuid.as_ref())?;
++    let chunk = world.get_chunk(request.chunk_x, request.chunk_z).unwrap_or_else(|| world.get_chunk_at_async(request.chunk_x, request.chunk_z));
++    let data = chunk.get_section_data(request.section_index);
++    Some(ChunkSectionData { block_states: data.block_states, biomes: data.biomes, light: data.light })
++}
++
++pub fn ffi_native_bridge_set_chunk_section_impl(request: SetChunkSectionRequest) -> Option<()> {
++    let world = find_world(request.world_uuid.as_ref())?;
++    let chunk = world.get_chunk(request.chunk_x, request.chunk_z).unwrap_or_else(|| world.get_chunk_at_async(request.chunk_x, request.chunk_z));
++    let data = request.data?;
++    chunk.set_section_data(request.section_index, WitChunkSectionData { block_states: data.block_states, biomes: data.biomes, light: data.light }, request.notify);
++    Some(())
++}
++
++pub fn ffi_native_bridge_refresh_chunk_impl(request: RefreshChunkRequest) -> Option<RefreshChunkResponse> {
++    let world = find_world(request.world_uuid.as_ref())?;
++    Some(RefreshChunkResponse { success: world.refresh_chunk(request.chunk_x, request.chunk_z) })
++}
++
++pub fn ffi_native_bridge_get_biome_id_impl(request: GetBiomeIdRequest) -> Option<GetBiomeIdResponse> {
++    let ctx = CALLBACK_CONTEXT.get()?;
++    let name = if request.biome.contains(':') { request.biome } else { format!("minecraft:{}", request.biome) };
++    let id = ctx.server.get_biome_raw_id(&name);
++    Some(GetBiomeIdResponse { id: u32::from(id.unwrap_or(0)), found: id.is_some() })
++}
++
+ pub fn ffi_native_bridge_spawn_particle_impl(request: SpawnParticleRequest) -> Option<()> {
+     let ctx = CALLBACK_CONTEXT.get()?;
+     let particle = particle_from_name(&request.particle).unwrap_or(WitParticle::Flame);
+@@ -443,6 +472,7 @@ pub fn ffi_native_bridge_set_world_weather_impl(request: SetWorldWeatherRequest)
+ 
+ pub fn ffi_native_bridge_set_world_spawn_impl(request: SetWorldSpawnRequest) -> Option<()> {
+     let world = find_world(request.world_uuid.as_ref())?;
++    // WIT owns and updates host ArcSwap snapshots; no host allocation is dropped by the guest.
+     world.set_spawn_location(WitWorldSpawnLocation {
+         pos: WitBlockPos {
+             x: request.x,
+@@ -760,7 +790,7 @@ pub fn ffi_native_bridge_strike_lightning_impl(request: StrikeLightningRequest)
+ 
+ /// Converts unnamed root compound NBT (`[0x0A, entries..., 0x00]`) returned by WIT
+ /// into Java `NbtIo`-compatible named root compound NBT (`[0x0A, 0x00, 0x00, entries..., 0x00]`).
+-fn unnamed_nbt_to_named(bytes: &[u8]) -> Vec<u8> {
++pub(super) fn unnamed_nbt_to_named(bytes: &[u8]) -> Vec<u8> {
+     if bytes.first() == Some(&0x0A) {
+         let mut out = Vec::with_capacity(bytes.len() + 2);
+         out.push(0x0A);
+@@ -775,7 +805,7 @@ fn unnamed_nbt_to_named(bytes: &[u8]) -> Vec<u8> {
+ 
+ /// Converts Java `NbtIo` named root compound NBT (`[0x0A, hi, lo, name..., entries..., 0x00]`)
+ /// into unnamed root compound NBT (`[0x0A, entries..., 0x00]`) expected by WIT.
+-fn named_nbt_to_unnamed(bytes: &[u8]) -> Vec<u8> {
++pub(super) fn named_nbt_to_unnamed(bytes: &[u8]) -> Vec<u8> {
+     if bytes.len() >= 3 && bytes[0] == 0x0A {
+         let name_len = usize::from(u16::from_be_bytes([bytes[1], bytes[2]]));
+         if bytes.len() >= 3 + name_len {
+diff --git a/rust/src/java/paper.rs b/rust/src/java/paper.rs
+index d736257b23c21d2ceb54006c69efed2919573fc3..df142c9cc72a6e22fdcc874abc407dd2c2b02f1c 100644
+--- a/rust/src/java/paper.rs
++++ b/rust/src/java/paper.rs
+@@ -240,18 +240,18 @@ mod tests {
+     #[test]
+     fn collect_classpath_puts_server_first() {
+         let dir = tempfile::tempdir().unwrap();
+-        let versions = dir.path().join("versions").join("26.3");
++        let versions = dir.path().join("versions").join("26.4.1");
+         let libs = dir.path().join("libraries").join("com").join("example");
+         fs::create_dir_all(&versions).unwrap();
+         fs::create_dir_all(&libs).unwrap();
+-        fs::write(versions.join("paper-26.3.jar"), b"").unwrap();
++        fs::write(versions.join("paper-26.4.1.jar"), b"").unwrap();
+         fs::write(libs.join("b.jar"), b"").unwrap();
+         fs::write(libs.join("a.jar"), b"").unwrap();
+         fs::write(libs.join("notes.txt"), b"").unwrap();
+ 
+-        let cp = collect_classpath(dir.path(), "26.3").unwrap();
++        let cp = collect_classpath(dir.path(), "26.4.1").unwrap();
+         assert_eq!(cp.len(), 3);
+-        assert!(cp[0].ends_with("versions/26.3/paper-26.3.jar"));
++        assert!(cp[0].ends_with("versions/26.4.1/paper-26.4.1.jar"));
+         assert!(cp[1].ends_with("a.jar"));
+         assert!(cp[2].ends_with("b.jar"));
+     }
+diff --git a/rust/src/lib.rs b/rust/src/lib.rs
+index c8d1a56b1ffe59f9c706f857c9b323426d50f5d9..7ba219211a5391b3f8c46f96cc22087d03285677 100644
+--- a/rust/src/lib.rs
++++ b/rust/src/lib.rs
+@@ -70,6 +70,13 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+ 
+     // Run JVM initialization and Paper's native plugin bootstrap in a background task
+     // on PatchBukkit's dedicated runtime so Pumpkin's main startup is never blocked.
++    let mut startup = plugin.startup.lock().map_err(|_| "PatchBukkit startup lock poisoned")?;
++    if startup.is_some() {
++        return Err("PatchBukkit startup already scheduled".into());
++    }
++    let (completion, receiver) = oneshot::channel();
++    *startup = Some(receiver);
++    drop(startup);
+     plugin.runtime.spawn(async move {
+         tracing::info!("Initializing JVM and loading plugins via Paper in background...");
+ 
+@@ -95,8 +102,6 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+ 
+         match rx.await {
+             Ok(Ok(())) => {
+-                crate::events::handler::JVM_READY.store(true, Ordering::Release);
+-
+                 use crate::java::native_callbacks::events::register_wit_event;
+ 
+                 // PacketReceivedEvent and PacketSentEvent are registered lazily when Java
+@@ -176,11 +181,13 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+                     }
+                 });
+ 
++                crate::events::handler::JVM_READY.store(true, Ordering::Release);
+                 tracing::info!("PatchBukkit background initialization complete");
+             }
+             Ok(Err(e)) => tracing::error!("Failed to initialize JVM and plugins: {e:#}"),
+             Err(e) => tracing::error!("Unable to receive response from JVM initialization: {e}"),
+         }
++        let _ = completion.send(());
+     });
+ 
+     tracing::info!("PatchBukkit loaded successfully");
+@@ -188,10 +195,17 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+ }
+ 
+ pub fn on_unload_wit(_context: WitContext) -> Result<(), String> {
+-    crate::events::handler::JVM_READY.store(false, Ordering::Release);
+     let Some(plugin) = PLUGIN_INSTANCE.get() else {
+         return Ok(());
+     };
++    // Do not unregister while startup may still be registering WIT handlers.
++    let startup = plugin.startup.lock().map_err(|_| "PatchBukkit startup lock poisoned")?.take();
++    if let Some(receiver) = startup
++        && let Err(error) = receiver.blocking_recv()
++    {
++        tracing::warn!("PatchBukkit startup task did not complete: {error}");
++    }
++    crate::events::handler::JVM_READY.store(false, Ordering::Release);
+ 
+     {
+         let (tx, rx) = oneshot::channel();
+@@ -219,6 +233,7 @@ pub fn on_unload_wit(_context: WitContext) -> Result<(), String> {
+ }
+ 
+ pub struct PatchBukkitPlugin {
++    startup: std::sync::Mutex<Option<oneshot::Receiver<()>>>,
+     pub command_tx: mpsc::Sender<JvmCommand>,
+     pub runtime: Arc<tokio::runtime::Runtime>,
+ }
+@@ -244,6 +259,7 @@ impl PatchBukkitPlugin {
+             })
+             .unwrap();
+         Self {
++            startup: std::sync::Mutex::new(None),
+             command_tx: tx,
+             runtime,
+         }
+diff --git a/rust/src/wit.rs b/rust/src/wit.rs
+index 346098cc1a384eee930bea94cf3a0f871efccaf3..82289089b3c5a86ebfe3ae259f34be01268d0004 100644
+--- a/rust/src/wit.rs
++++ b/rust/src/wit.rs
+@@ -4,7 +4,7 @@ use std::fmt::Write as _;
+ use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ wit_bindgen::generate!({
+-    path: "../../Pumpkin/crates/pumpkin-plugin-wit/v0.2",
++    path: "../../pumpkin/crates/pumpkin-plugin-wit/v0.2",
+     world: "plugin",
+     sync: true,
+     pub_export_macro: true,
+@@ -62,6 +62,7 @@ pub use self::pumpkin::plugin::text::TextComponent as WitTextComponent;
+ pub use self::pumpkin::plugin::uuid::Uuid as WitUuid;
+ pub use self::pumpkin::plugin::world::{
+     self as wit_world, BlockFlags as WitBlockFlags, BlockState as WitBlockState,
++    ChunkSectionData as WitChunkSectionData,
+     Entity as WitEntity, ExplosionInteraction as WitExplosionInteraction,
+     HeightmapType as WitHeightmapType, LivingEntity as WitLivingEntity, World as WitWorld,
+     WorldDifficulty as WitWorldDifficulty, WorldSpawnLocation as WitWorldSpawnLocation,
+@@ -451,10 +452,11 @@ impl Guest for PatchBukkitWitGuest {
+     fn handle_ai_goal_stop(_goal_id: u32, _server: WitServer, _entity: WitEntity) {}
+ 
+     fn handle_generate_phase(
+-        _generator_id: u32,
+-        _phase: wit_world::GenerationPhase,
+-        _chunk: wit_world::ChunkBuffer,
++        generator_id: u32,
++        phase: wit_world::GenerationPhase,
++        chunk: wit_world::ChunkBuffer,
+     ) {
++        crate::java::native_callbacks::generator::handle_generate_phase(generator_id, phase, chunk);
+     }
+ }
+ 
