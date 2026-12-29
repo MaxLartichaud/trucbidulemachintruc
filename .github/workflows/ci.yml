@@ -5,13 +5,25 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push supersedes any in-flight run for the same ref: cancel it
+# instead of letting stale work queue up behind it.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
+env:
+  # Incremental compilation cannot be cached by sccache and rarely helps in
+  # CI (every run starts from a restored cache anyway).
+  CARGO_INCREMENTAL: "0"
+
 jobs:
-  verify:
+  build:
+    name: Build release artifacts
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -19,6 +31,22 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install mold linker and enable thin LTO (best effort)
+        run: |
+          if sudo apt-get update -qq && sudo apt-get install -y -qq mold; then
+            echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+            mold --version | head -n 1
+          else
+            echo "::warning title=mold unavailable::Falling back to the default linker"
+          fi
+          # Thin LTO keeps nearly all of fat LTO's runtime benefit at a
+          # fraction of the final-link time (the release profile otherwise
+          # uses fat LTO with codegen-units = 1, the single slowest step).
+          echo "CARGO_PROFILE_RELEASE_LTO=thin" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+      - name: Enable sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@v0.0.9
       - name: Prepare pinned sources
         run: |
           ./run.sh setup
@@ -29,6 +57,15 @@ jobs:
           workspaces: |
             pumpkin
             patchbukkit/rust
+      - name: Cache Gradle / Paperweight
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('patchbukkit/java/build.gradle.kts', 'patchbukkit/java/settings.gradle.kts', 'patchbukkit/java/gradle.properties', 'patchbukkit/java/gradle/wrapper/gradle-wrapper.properties', 'patchbukkit/java/patchbukkit/build.gradle.kts') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - name: Build Pumpkin and PatchBukkit
         shell: bash
         run: |
@@ -48,47 +85,6 @@ jobs:
           message = '\n'.join(lines)[-12000:]
           print('::error title=Build failure::' + message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PY
-            exit 1
-          fi
-      - name: Run tests and validate the Pumpkin WIT API
-        shell: bash
-        run: |
-          set -o pipefail
-          if ! ./run.sh test --release 2>&1 | tee test.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
-            python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-          details = []
-          for report in sorted(Path('patchbukkit/java/patchbukkit/build/test-results/test').glob('TEST-*.xml')):
-              suite = ET.parse(report).getroot()
-              for case in suite.findall('testcase'):
-                  failure = case.find('failure')
-                  if failure is None:
-                      failure = case.find('error')
-                  if failure is not None:
-                      name = suite.get('name', '') + '::' + case.get('name', '')
-                      details.append('\n'.join([name, failure.get('message', ''), *(failure.text or '').splitlines()[:18]]))
-          lines = Path('test.log').read_text(errors='replace').splitlines()
-          message = '\n\n'.join(details) + '\n\n' + '\n'.join(lines[-12:]) if details else '\n'.join(lines[-35:])
-          print('::error title=Test failure::' + message[-12000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
-          PY
-            if grep -q 'is stale' test.log; then
-              python3 - <<'PY'
-          import base64, difflib, gzip, subprocess
-          from pathlib import Path
-          paths = sorted(set(Path('pumpkin/crates/pumpkin-plugin-api/src/generated').glob('*.rs')) | set(Path('pumpkin/crates/pumpkin-plugin-wit/v0.2').glob('*.wit')) | {Path('pumpkin/crates/pumpkin-plugin-api/wit/plugin.wit'), Path('pumpkin/tools/pumpkin-api-compiler/contracts/v0_2/abi.lock')})
-          before = {path: path.read_text() for path in paths if path.exists()}
-          result = subprocess.run(['cargo', 'run', '--release', '--locked', '-p', 'pumpkin-codegen', '--', 'event-wit-sync'], cwd='pumpkin', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-          if result.returncode:
-              message = result.stdout[-10000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-              print('::warning title=Pumpkin API generation failed::' + message)
-          else:
-              delta = ''.join(''.join(difflib.unified_diff(before.get(path, '').splitlines(keepends=True), path.read_text().splitlines(keepends=True), fromfile='a/' + str(path), tofile='b/' + str(path))) for path in paths if path.exists())
-              if delta:
-                  payload = base64.b64encode(gzip.compress(delta.encode(), mtime=0)).decode()
-                  print('::notice title=Pumpkin API generation delta (gzip/base64)::' + payload)
-          PY
-            fi
             exit 1
           fi
       - name: Report generated PatchBukkit lockfile changes
@@ -120,31 +116,206 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: build-diagnostics
+          path: build.log
+          if-no-files-found: ignore
+
+  test-java:
+    name: Test Java (Gradle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Cache Gradle / Paperweight
+        uses: actions/cache@v4
+        with:
           path: |
-            build.log
-            test.log
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('patchbukkit/java/build.gradle.kts', 'patchbukkit/java/settings.gradle.kts', 'patchbukkit/java/gradle.properties', 'patchbukkit/java/gradle/wrapper/gradle-wrapper.properties', 'patchbukkit/java/patchbukkit/build.gradle.kts') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - name: Prepare pinned sources
+        run: ./run.sh setup
+      - name: Run Java tests
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! ./run.sh test-java 2>&1 | tee test-java.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
+            python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          details = []
+          for report in sorted(Path('patchbukkit/java/patchbukkit/build/test-results/test').glob('TEST-*.xml')):
+              suite = ET.parse(report).getroot()
+              for case in suite.findall('testcase'):
+                  failure = case.find('failure')
+                  if failure is None:
+                      failure = case.find('error')
+                  if failure is not None:
+                      name = suite.get('name', '') + '::' + case.get('name', '')
+                      details.append('\n'.join([name, failure.get('message', ''), *(failure.text or '').splitlines()[:18]]))
+          lines = Path('test-java.log').read_text(errors='replace').splitlines()
+          message = '\n\n'.join(details) + '\n\n' + '\n'.join(lines[-12:]) if details else '\n'.join(lines[-35:])
+          print('::error title=Java test failure::' + message[-12000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PY
+            exit 1
+          fi
+      - name: Upload Java test diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-java-diagnostics
+          path: |
+            test-java.log
             patchbukkit/java/patchbukkit/build/test-results/test/*.xml
           if-no-files-found: ignore
+
+  test-rust:
+    name: Test PatchBukkit Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Enable sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Prepare pinned sources
+        run: ./run.sh setup
+      # Tests run in the dev profile (opt-level 0): identical logic coverage
+      # at a fraction of the compile time of --release test binaries. The
+      # shipped binaries are still built and verified in the build job.
+      - name: Run PatchBukkit Rust tests
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! ./run.sh test-rust 2>&1 | tee test-rust.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
+            python3 - <<'PY'
+          from pathlib import Path
+          lines = Path('test-rust.log').read_text(errors='replace').splitlines()
+          selected = [i for i, line in enumerate(lines) if 'error:' in line or 'error[' in line or line.startswith('test ') and 'FAILED' in line]
+          if selected:
+              keep = set(range(max(0, len(lines) - 8), len(lines)))
+              for i in selected[-15:]:
+                  keep.update(range(max(0, i - 1), min(len(lines), i + 5)))
+              lines = [line for i, line in enumerate(lines) if i in keep]
+          else:
+              lines = lines[-35:]
+          message = '\n'.join(lines)[-12000:]
+          print('::error title=PatchBukkit Rust test failure::' + message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PY
+            exit 1
+          fi
+      - name: Upload PatchBukkit Rust test diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-rust-diagnostics
+          path: test-rust.log
+          if-no-files-found: ignore
+
+  test-core:
+    name: Test Pumpkin core and WIT API
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Enable sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Prepare pinned sources
+        run: ./run.sh setup
+      # Dev profile for the same reason as the PatchBukkit Rust job above.
+      - name: Run Pumpkin core tests and validate the WIT API
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! ./run.sh test-core 2>&1 | tee test-core.log | sed -E 's/([.]java):([0-9]+): (error|warning):/\1 [line \2] \3:/'; then
+            python3 - <<'PY'
+          from pathlib import Path
+          lines = Path('test-core.log').read_text(errors='replace').splitlines()
+          selected = [i for i, line in enumerate(lines) if 'error:' in line or 'error[' in line or line.startswith('test ') and 'FAILED' in line]
+          if selected:
+              keep = set(range(max(0, len(lines) - 8), len(lines)))
+              for i in selected[-15:]:
+                  keep.update(range(max(0, i - 1), min(len(lines), i + 5)))
+              lines = [line for i, line in enumerate(lines) if i in keep]
+          else:
+              lines = lines[-35:]
+          message = '\n'.join(lines)[-12000:]
+          print('::error title=Pumpkin core test failure::' + message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PY
+            if grep -q 'is stale' test-core.log; then
+              python3 - <<'PY'
+          import base64, difflib, gzip, subprocess
+          from pathlib import Path
+          paths = sorted(set(Path('pumpkin/crates/pumpkin-plugin-api/src/generated').glob('*.rs')) | set(Path('pumpkin/crates/pumpkin-plugin-wit/v0.2').glob('*.wit')) | {Path('pumpkin/crates/pumpkin-plugin-api/wit/plugin.wit'), Path('pumpkin/tools/pumpkin-api-compiler/contracts/v0_2/abi.lock')})
+          before = {path: path.read_text() for path in paths if path.exists()}
+          result = subprocess.run(['cargo', 'run', '--locked', '-p', 'pumpkin-codegen', '--', 'event-wit-sync'], cwd='pumpkin', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          if result.returncode:
+              message = result.stdout[-10000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::warning title=Pumpkin API generation failed::' + message)
+          else:
+              delta = ''.join(''.join(difflib.unified_diff(before.get(path, '').splitlines(keepends=True), path.read_text().splitlines(keepends=True), fromfile='a/' + str(path), tofile='b/' + str(path))) for path in paths if path.exists())
+              if delta:
+                  payload = base64.b64encode(gzip.compress(delta.encode(), mtime=0)).decode()
+                  print('::notice title=Pumpkin API generation delta (gzip/base64)::' + payload)
+          PY
+            fi
+            exit 1
+          fi
+      - name: Upload Pumpkin core test diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-core-diagnostics
+          path: test-core.log
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish release
+    needs: [build, test-java, test-rust, test-core]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/f0cfaf9d-trucbidulemachintruc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download release artifacts
+        uses: actions/download-artifact@v5
+        with:
+          name: patchbukkit-linux
       - name: Publish Release binaries
-        if: github.event_name == 'push' && github.ref == 'refs/heads/arena/f0cfaf9d-trucbidulemachintruc'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -x pumpkin/target/release/pumpkin
-          test -s patchbukkit/rust/target/release/libpatchbukkit.so
-          test -s patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar
-          file pumpkin/target/release/pumpkin
+          set -euo pipefail
+          pumpkin_bin=$(find . -type f -name pumpkin | head -n 1)
+          lib_so=$(find . -type f -name libpatchbukkit.so | head -n 1)
+          jar_file=$(find . -type f -name patchbukkit.jar | head -n 1)
+          test -n "$pumpkin_bin" && test -n "$lib_so" && test -n "$jar_file"
+          mkdir -p release-assets
+          cp "$pumpkin_bin" release-assets/pumpkin
+          cp "$lib_so" release-assets/libpatchbukkit.so
+          cp "$jar_file" release-assets/patchbukkit.jar
+          chmod +x release-assets/pumpkin
+          test -x release-assets/pumpkin
+          test -s release-assets/libpatchbukkit.so
+          test -s release-assets/patchbukkit.jar
+          file release-assets/pumpkin
           TAG="latest"
-          (cd pumpkin/target/release && sha256sum pumpkin) > SHA256SUMS
-          (cd patchbukkit/rust/target/release && sha256sum libpatchbukkit.so) >> SHA256SUMS
-          (cd patchbukkit/java/patchbukkit/build/libs && sha256sum patchbukkit.jar) >> SHA256SUMS
+          (cd release-assets && sha256sum pumpkin libpatchbukkit.so patchbukkit.jar) > SHA256SUMS
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}" --target "$GITHUB_SHA" --prerelease
           fi
           gh release upload "$TAG" \
-            pumpkin/target/release/pumpkin \
-            patchbukkit/rust/target/release/libpatchbukkit.so \
-            patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar \
+            release-assets/pumpkin \
+            release-assets/libpatchbukkit.so \
+            release-assets/patchbukkit.jar \
             SHA256SUMS --clobber
           gh release edit "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}. SHA256SUMS contains checksums for all three binaries." --target "$GITHUB_SHA" --prerelease --draft=false
           gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets --jq '{tagName,isDraft,isPrerelease,assets:[.assets[].name]}'

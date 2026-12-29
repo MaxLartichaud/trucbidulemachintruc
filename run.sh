@@ -15,6 +15,9 @@ Usage: ./run.sh [setup|build|test|run] [--release] [-- <Pumpkin arguments>]
   setup   Fetch the pinned upstream sources and apply the local integration patches.
   build   Build PatchBukkit's Java JAR/native library and Pumpkin.
   test    Run Java, PatchBukkit Rust, Pumpkin command/generation tests, and WIT validation.
+  test-java  Run only the Java (Gradle) tests.
+  test-rust  Run only the PatchBukkit Rust library tests.
+  test-core  Run only the Pumpkin command/core/world tests and WIT validation.
   run     Build, install PatchBukkit into ./run/plugins, and start Pumpkin (default).
 
 Java 25 and stable Rust (including cargo) are required. The first build downloads
@@ -120,20 +123,37 @@ run() {
     exec "$binary" "${server_args[@]}"
 }
 
-test_sources() {
+test_java() {
     setup
     (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar :patchbukkit:test)
+}
+
+test_rust() {
+    setup
     (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo test --locked --lib "${cargo_args[@]}")
+}
+
+test_core() {
+    setup
     (cd "$ROOT/pumpkin" && cargo test --locked -p pumpkin-command "${cargo_args[@]}")
     (cd "$ROOT/pumpkin" && cargo test --locked --lib -p pumpkin-core -p pumpkin-wasm-host "${cargo_args[@]}" -- suggestion_ranges admission_resyncs_permission_level_with_operator_config)
     (cd "$ROOT/pumpkin" && cargo test --locked -p pumpkin-world generation::proto_chunk_test::generated_block_entities_follow_block_state_changes "${cargo_args[@]}")
     (cd "$ROOT/pumpkin" && cargo run --locked -p pumpkin-codegen "${cargo_args[@]}" -- api check)
 }
 
+test_sources() {
+    test_java
+    test_rust
+    test_core
+}
+
 case "$command" in
     setup) setup ;;
     build) build ;;
     test) test_sources ;;
+    test-java) test_java ;;
+    test-rust) test_rust ;;
+    test-core) test_core ;;
     run) run ;;
     help|-h|--help) usage ;;
     *) echo "Unknown command: $command" >&2; usage >&2; exit 2 ;;
