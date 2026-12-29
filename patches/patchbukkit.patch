@@ -2948,15 +2948,14 @@ index 143c6b4d387ef825b10763f1818843807cd2331c..f6a2896e3350ac61b649b14fc1b27e45
      /**
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..21f2a2e7d71702a157a4364878ef7640b86b4bfd
+index 0000000000000000000000000000000000000000..b1a49a7f11a02dcb02ca9460f65e5f7cbe47bae0
 --- /dev/null
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,141 @@
 +package org.patchbukkit.bootstrap;
 +
 +import com.google.protobuf.ByteString;
 +import java.util.Collections;
-+import java.util.logging.Level;
 +import java.util.logging.Logger;
 +import java.util.WeakHashMap;
 +import java.util.Map;
@@ -3005,7 +3004,7 @@ index 0000000000000000000000000000000000000000..21f2a2e7d71702a157a4364878ef7640
 +                }
 +            }
 +        } catch (Throwable t) {
-+            LOGGER.log(Level.WARNING, "[PatchBukkit] Failed to track LevelChunk sections (section bridging degraded)", t);
++            LOGGER.log(java.util.logging.Level.WARNING, "[PatchBukkit] Failed to track LevelChunk sections (section bridging degraded)", t);
 +        }
 +    }
 +
@@ -3026,7 +3025,7 @@ index 0000000000000000000000000000000000000000..21f2a2e7d71702a157a4364878ef7640
 +                .setBiome(key.identifier().toString()).build());
 +            return result != null && result.getFound() ? result.getId() : -1;
 +        } catch (Throwable t) {
-+            LOGGER.log(Level.FINE, "[PatchBukkit] NativeBridgeFfi.getBiomeId failed", t);
++            LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] NativeBridgeFfi.getBiomeId failed", t);
 +            return -1;
 +        }
 +    }
@@ -3045,7 +3044,7 @@ index 0000000000000000000000000000000000000000..21f2a2e7d71702a157a4364878ef7640
 +                .setChunkX(ref.chunkX).setChunkZ(ref.chunkZ).setSectionIndex(ref.index).setNotify(true)
 +                .setData(ChunkSectionData.newBuilder().setBiomes(ByteString.copyFrom(biomes))).build());
 +        } catch (Throwable t) {
-+            LOGGER.log(Level.FINE, "[PatchBukkit] Failed to sync chunk section biome to Pumpkin", t);
++            LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] Failed to sync chunk section biome to Pumpkin", t);
 +        }
 +    }
 +
