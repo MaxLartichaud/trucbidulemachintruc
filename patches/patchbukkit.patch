@@ -3003,7 +3003,7 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..78215f73f46cc6ae2ef8c15588ca9642
  
      public static void createShadowOverworld(DedicatedServer server) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
-index 143c6b4d387ef825b10763f1818843807cd2331c..f6a2896e3350ac61b649b14fc1b27e45445199fc 100644
+index 143c6b4d387ef825b10763f1818843807cd2331c..58ccbcdf33cbae3c49a5432d3097f1d727dcfe7b 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
 @@ -15,7 +15,7 @@ import org.bukkit.craftbukkit.scheduler.CraftScheduler;
@@ -3064,6 +3064,17 @@ index 143c6b4d387ef825b10763f1818843807cd2331c..f6a2896e3350ac61b649b14fc1b27e45
      }
  
      /**
+@@ -107,6 +116,10 @@ public final class SchedulerBridge {
+         }
+     }
+ 
++    public static long getHeartbeatCount() {
++        return HEARTBEAT_COUNT.get();
++    }
++
+     /**
+      * Executes one tick of the Paper scheduler on the calling (main) thread.
+      */
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..9a4929f95814aa6b0484891b300bc96a89c45773
@@ -4187,11 +4198,68 @@ index 416829123a19f0ec9cd6adafc2e0da7076acd4ad..42f099419750d7c7cc0e007a28153e50
 +    }
  }
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
-index 38ca541c0f6eef25cac33fd2650206455a184bd9..80ae6019b553c52107e1f06a284e8abada7b45a6 100644
+index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992eecb33552 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
-@@ -62,6 +62,11 @@ public class PatchBukkitEventFactory {
+@@ -54,34 +54,89 @@ public class PatchBukkitEventFactory {
+         };
+ 
+         if (isAsyncEvent) {
+-            Boolean prevThreadState = org.patchbukkit.bootstrap.HeadlessPaperServer.enterAsyncThread();
++            return fireAsyncEvent(protoEvent, pluginName);
++        }
++
++        synchronized (org.patchbukkit.bootstrap.SchedulerBridge.class) {
++            Boolean prevThreadState = org.patchbukkit.bootstrap.HeadlessPaperServer.enterPrimaryThread();
+             try {
+                 org.bukkit.event.Event event = createEvent(protoEvent);
+                 if (event == null) {
+                     return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
                  }
++                if (event.isAsynchronous()) {
++                    org.patchbukkit.bootstrap.HeadlessPaperServer.enterAsyncThread();
++                }
+                 dispatchEventListeners(event, pluginName);
+                 return toFireEventResponse(event);
++            } catch (Throwable t) {
++                LOGGER.log(Level.SEVERE, "Failed to fire event " + protoEvent.getDataCase(), t);
++                return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
+             } finally {
+                 org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(prevThreadState);
+             }
+         }
++    }
+ 
+-        synchronized (org.patchbukkit.bootstrap.SchedulerBridge.class) {
+-            Boolean prevThreadState = org.patchbukkit.bootstrap.HeadlessPaperServer.enterPrimaryThread();
++    private static final java.util.concurrent.ExecutorService ASYNC_EVENT_EXECUTOR =
++        java.util.concurrent.Executors.newCachedThreadPool(runnable -> {
++            Thread thread = new Thread(runnable, "PatchBukkit Async Event Thread");
++            thread.setDaemon(true);
++            return thread;
++        });
++
++    /** A heartbeat this long overdue means Pumpkin's tick is waiting for the thread firing the event. */
++    private static final long STALLED_HEARTBEAT_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(100);
++
++    /**
++     * Async Bukkit events (chat, pre-login) run on their own thread, as on Paper. Listeners may
++     * hand work to the main thread and wait for it (Skript runs an {@code on chat} trigger through
++     * {@code callSync}). The main-thread heartbeat reaches Java through the plugin lock this call
++     * path holds on the Rust side, so Pumpkin's tick cannot deliver it until this returns: while
++     * waiting, this thread runs the heartbeat itself whenever the regular one has stalled.
++     */
++    private static byte[] fireAsyncEvent(Event protoEvent, String pluginName) {
++        java.util.concurrent.Future<byte[]> result = ASYNC_EVENT_EXECUTOR.submit(() -> {
++            Boolean prevThreadState = org.patchbukkit.bootstrap.HeadlessPaperServer.enterAsyncThread();
+             try {
+                 org.bukkit.event.Event event = createEvent(protoEvent);
+                 if (event == null) {
+                     return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
+                 }
+-                if (event.isAsynchronous()) {
+-                    org.patchbukkit.bootstrap.HeadlessPaperServer.enterAsyncThread();
+-                }
                  dispatchEventListeners(event, pluginName);
                  return toFireEventResponse(event);
 +            } catch (Throwable t) {
@@ -4202,27 +4270,78 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..80ae6019b553c52107e1f06a284e8aba
              } finally {
                  org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(prevThreadState);
              }
-@@ -79,6 +84,9 @@ public class PatchBukkitEventFactory {
-                 }
-                 dispatchEventListeners(event, pluginName);
-                 return toFireEventResponse(event);
-+            } catch (Throwable t) {
-+                LOGGER.log(Level.SEVERE, "Failed to fire event " + protoEvent.getDataCase(), t);
++        });
++        long lastCount = org.patchbukkit.bootstrap.SchedulerBridge.getHeartbeatCount();
++        long lastChange = System.nanoTime();
++        while (true) {
++            try {
++                return result.get(10, java.util.concurrent.TimeUnit.MILLISECONDS);
++            } catch (java.util.concurrent.TimeoutException waiting) {
++                long count = org.patchbukkit.bootstrap.SchedulerBridge.getHeartbeatCount();
++                long now = System.nanoTime();
++                if (count != lastCount) {
++                    lastCount = count;
++                    lastChange = now;
++                } else if (now - lastChange >= STALLED_HEARTBEAT_NANOS) {
++                    org.patchbukkit.bootstrap.SchedulerBridge.heartbeat();
++                    lastCount = org.patchbukkit.bootstrap.SchedulerBridge.getHeartbeatCount();
++                    lastChange = System.nanoTime();
++                }
++            } catch (java.util.concurrent.ExecutionException failed) {
++                LOGGER.log(Level.SEVERE, "Failed to fire async event " + protoEvent.getDataCase(), failed.getCause());
 +                return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
-             } finally {
-                 org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(prevThreadState);
-             }
-@@ -146,6 +154,9 @@ public class PatchBukkitEventFactory {
++            } catch (InterruptedException interrupted) {
++                Thread.currentThread().interrupt();
++                return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
++            }
+         }
+     }
+ 
+@@ -146,6 +201,15 @@ public class PatchBukkitEventFactory {
          } finally {
              if (unhide != null) unhide.run();
          }
++        if (event instanceof org.bukkit.event.player.PlayerJoinEvent pje
++                && pje.getPlayer() instanceof org.bukkit.craftbukkit.entity.CraftPlayer cp) {
++            // PlayerList#placeNewPlayer clears this after the join event; while set, Paper treats
++            // the connection as disconnected (e.g. no open-screen packets).
++            cp.getHandle().joining = false;
++        }
 +        if (event instanceof org.bukkit.event.server.PluginDisableEvent pde && pde.getPlugin() != null) {
 +            org.patchbukkit.bootstrap.CommandBridge.onPluginDisabled(pde.getPlugin().getName());
 +        }
          if (event instanceof org.bukkit.event.player.PlayerQuitEvent pqe) {
              org.patchbukkit.network.VirtualChannelManager.getInstance().removePlayer(pqe.getPlayer().getUniqueId());
          } else if (event instanceof org.bukkit.event.player.PlayerLoginEvent
-@@ -1212,8 +1223,9 @@ public class PatchBukkitEventFactory {
+@@ -847,7 +911,26 @@ public class PatchBukkitEventFactory {
+             }
+             case BLOCK_DROP_ITEM -> {
+                 var ev = event.getBlockDropItem();
+-                yield createGenericBukkitEvent("org.bukkit.event.block.BlockDropItemEvent", ev);
++                // Paper fires this only for blocks broken by a player.
++                Player player = ev.hasPlayerUuid() && !ev.getPlayerUuid().getValue().isEmpty()
++                    ? getPlayer(ev.getPlayerUuid().getValue())
++                    : null;
++                if (player == null) yield null;
++                World world = ev.hasWorldUuid() ? getWorld(ev.getWorldUuid().getValue()) : null;
++                if (world == null) world = player.getWorld();
++                Block b = world.getBlockAt(ev.getBlockX(), ev.getBlockY(), ev.getBlockZ());
++                var level = ((org.bukkit.craftbukkit.CraftWorld) world).getHandle();
++                java.util.List<org.bukkit.entity.Item> items = new java.util.ArrayList<>();
++                for (String name : ev.getItemsNamesList()) {
++                    org.bukkit.Material mat = org.bukkit.Material.matchMaterial(name);
++                    if (mat == null || mat.isAir()) continue;
++                    var entity = new net.minecraft.world.entity.item.ItemEntity(
++                        level, b.getX() + 0.5, b.getY() + 0.5, b.getZ() + 0.5,
++                        org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(new ItemStack(mat))
++                    );
++                    items.add((org.bukkit.entity.Item) entity.getBukkitEntity());
++                }
++                yield new org.bukkit.event.block.BlockDropItemEvent(b, b.getState(), player, items);
+             }
+             case BLOCK_EXP -> {
+                 var ev = event.getBlockExp();
+@@ -1212,8 +1295,9 @@ public class PatchBukkitEventFactory {
                  yield new org.bukkit.event.player.PlayerChangedWorldEvent(player, fromWorld != null ? fromWorld : defaultWorld());
              }
              case PLAYER_CHANNEL -> {
@@ -4234,7 +4353,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..80ae6019b553c52107e1f06a284e8aba
              }
              case PLAYER_CHAT -> {
                  var ev = event.getPlayerChat();
-@@ -1231,10 +1243,10 @@ public class PatchBukkitEventFactory {
+@@ -1231,10 +1315,10 @@ public class PatchBukkitEventFactory {
                  var ev = event.getPlayerCommandSend();
                  Player player = ev.hasPlayerUuid() ? getPlayer(ev.getPlayerUuid().getValue()) : null;
                  if (player == null) yield null;
@@ -4249,7 +4368,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..80ae6019b553c52107e1f06a284e8aba
              }
              case PLAYER_CUSTOM_PAYLOAD -> {
                  var ev = event.getPlayerCustomPayload();
-@@ -1467,7 +1479,8 @@ public class PatchBukkitEventFactory {
+@@ -1467,7 +1551,8 @@ public class PatchBukkitEventFactory {
                          cp.addChannel(ev.getChannel());
                      } catch (Throwable ignored) {}
                  }
@@ -4259,7 +4378,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..80ae6019b553c52107e1f06a284e8aba
              }
              case PLAYER_RESOURCE_PACK_STATUS -> {
                  var ev = event.getPlayerResourcePackStatus();
-@@ -1562,7 +1575,8 @@ public class PatchBukkitEventFactory {
+@@ -1562,7 +1647,8 @@ public class PatchBukkitEventFactory {
                          cp.removeChannel(ev.getChannel());
                      } catch (Throwable ignored) {}
                  }
@@ -4269,7 +4388,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..80ae6019b553c52107e1f06a284e8aba
              }
              case PLAYER_VELOCITY -> {
                  var ev = event.getPlayerVelocity();
-@@ -2335,6 +2349,12 @@ public class PatchBukkitEventFactory {
+@@ -2335,6 +2421,12 @@ public class PatchBukkitEventFactory {
                              .setCommand(pcpe.getMessage())
                      )
                  );
@@ -4282,7 +4401,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..80ae6019b553c52107e1f06a284e8aba
                  case org.bukkit.event.server.ServerCommandEvent sce -> resp.setData(
                      Event.newBuilder().setServerCommand(
                          ServerCommandEvent.newBuilder()
-@@ -2548,6 +2568,9 @@ public class PatchBukkitEventFactory {
+@@ -2548,6 +2640,9 @@ public class PatchBukkitEventFactory {
              }
              return instantiateBukkitEvent(clazz, argsList.toArray());
          } catch (Throwable t) {
@@ -4292,7 +4411,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..80ae6019b553c52107e1f06a284e8aba
              return null;
          }
      }
-@@ -3024,7 +3047,7 @@ public class PatchBukkitEventFactory {
+@@ -3024,7 +3119,7 @@ public class PatchBukkitEventFactory {
              int protocolVersion,
              org.bukkit.util.CachedServerIcon favicon
          ) {
@@ -4340,7 +4459,7 @@ index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..91735cffb57f8b0fe22d83043f05311e
                                      buf.getBytes(buf.readerIndex(), bytes);
                                      patchbukkit.bridge.NativeBridgeFfi.sendRawPacket(
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
-index 2292831fa7e46b7fac2657f24d6e543ce57877b2..e39dc49bbb8f8ae136c3c019beed33ca5bbf5bc2 100644
+index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3dfaa7163 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 @@ -37,7 +37,8 @@ public final class VirtualChannelManager {
@@ -4598,7 +4717,17 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..e39dc49bbb8f8ae136c3c019beed33ca
                      }
                  }
              }
-@@ -723,22 +756,31 @@ public final class VirtualChannelManager {
+@@ -668,6 +701,9 @@ public final class VirtualChannelManager {
+                 org.bukkit.event.player.PlayerJoinEvent joinEvent =
+                         new org.bukkit.event.player.PlayerJoinEvent(bukkitPlayer, net.kyori.adventure.text.Component.empty());
+                 org.bukkit.Bukkit.getPluginManager().callEvent(joinEvent);
++                // PlayerList#placeNewPlayer clears this after the join event; while set, Paper
++                // treats the connection as disconnected (e.g. no open-screen packets).
++                serverPlayer.joining = false;
+             } catch (Throwable t) {
+                 LOGGER.log(Level.WARNING, "[VirtualChannelManager] Failed dispatching PlayerJoinEvent for " + name, t);
+             }
+@@ -723,22 +759,31 @@ public final class VirtualChannelManager {
          int payloadLen,
          int isOutbound
      ) {
@@ -4646,7 +4775,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..e39dc49bbb8f8ae136c3c019beed33ca
      }
  
      public void handlePacketReceived(UUID uuid, int packetId, byte[] payload) {
-@@ -858,7 +900,7 @@ public final class VirtualChannelManager {
+@@ -858,7 +903,7 @@ public final class VirtualChannelManager {
                                      java.lang.reflect.Field jtField = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("justTeleported");
                                      jtField.setAccessible(true);
                                      jtField.setBoolean(sp.connection, true);
