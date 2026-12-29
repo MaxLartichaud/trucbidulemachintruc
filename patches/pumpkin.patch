@@ -2894,7 +2894,7 @@ index 07a12eccad66a3168cb43e6554651f2f985e80b4..8a26b55e02a53f568eb5991b8c8c55da
      EntrypointMissing,
  
 diff --git a/crates/pumpkin-core/src/plugin/loader/native.rs b/crates/pumpkin-core/src/plugin/loader/native.rs
-index bc3a9cb54acc43e009ded29fd7a998392817b4fb..8193ee4996c91290b6d773a6b567113ad1f5f7e6 100644
+index bc3a9cb54acc43e009ded29fd7a998392817b4fb..251ddef12235c9e003121a8eae37b66d1709c96e 100644
 --- a/crates/pumpkin-core/src/plugin/loader/native.rs
 +++ b/crates/pumpkin-core/src/plugin/loader/native.rs
 @@ -20,8 +20,9 @@ impl PluginLoader for NativePluginLoader {
@@ -2922,7 +2922,7 @@ index bc3a9cb54acc43e009ded29fd7a998392817b4fb..8193ee4996c91290b6d773a6b567113a
 +            // the legacy behaviour (no symbols, no check).
 +            // SAFETY: `METADATA_SIZE`/`METADATA_ALIGN`, when present, are
 +            // exported `usize` statics created by `#[plugin_impl]`.
-+            if let Ok(symbol) = library.get::<*const usize>(b"METADATA_SIZE") {
++            if let Ok(symbol) = unsafe { library.get::<*const usize>(b"METADATA_SIZE") } {
 +                let plugin_size = unsafe { **symbol };
 +                let host_size = core::mem::size_of::<PluginMetadata>();
 +                if plugin_size != host_size {
@@ -2933,7 +2933,7 @@ index bc3a9cb54acc43e009ded29fd7a998392817b4fb..8193ee4996c91290b6d773a6b567113a
 +                    });
 +                }
 +            }
-+            if let Ok(symbol) = library.get::<*const usize>(b"METADATA_ALIGN") {
++            if let Ok(symbol) = unsafe { library.get::<*const usize>(b"METADATA_ALIGN") } {
 +                let plugin_align = unsafe { **symbol };
 +                let host_align = core::mem::align_of::<PluginMetadata>();
 +                if plugin_align != host_align {
