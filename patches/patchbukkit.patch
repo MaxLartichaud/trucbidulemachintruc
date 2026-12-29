@@ -3459,10 +3459,10 @@ index 143c6b4d387ef825b10763f1818843807cd2331c..0be0495643572158fd2acac018dabc47
              LOGGER.log(Level.SEVERE, "Error in CraftScheduler heartbeat", t);
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a4929f95814aa6b0484891b300bc96a89c45773
+index 0000000000000000000000000000000000000000..e4031785500c3c94acfc2e9e8f62d7a58dd4f353
 --- /dev/null
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,168 @@
 +package org.patchbukkit.bootstrap;
 +
 +import com.google.protobuf.ByteString;
@@ -3544,14 +3544,21 @@ index 0000000000000000000000000000000000000000..9a4929f95814aa6b0484891b300bc96a
 +        return new BlockPos((ref.chunkX << 4) + x, ref.level.getMinY() + ref.index * 16 + y, (ref.chunkZ << 4) + z);
 +    }
 +
++    private static final java.util.Map<String, Integer> BIOME_IDS = new java.util.concurrent.ConcurrentHashMap<>();
++
 +    private static int biomeId(Holder<Biome> biome) {
 +        if (biome == null || !NativeFastPathFfi.isInitialized()) return -1;
 +        ResourceKey<Biome> key = biome.unwrapKey().orElse(null);
 +        if (key == null) return -1;
++        String name = key.identifier().toString();
++        Integer cached = BIOME_IDS.get(name);
++        if (cached != null) return cached;
 +        try {
 +            var result = NativeBridgeFfi.getBiomeId(patchbukkit.world.GetBiomeIdRequest.newBuilder()
-+                .setBiome(key.identifier().toString()).build());
-+            return result != null && result.getFound() ? result.getId() : -1;
++                .setBiome(name).build());
++            int id = result != null && result.getFound() ? result.getId() : -1;
++            if (id >= 0) BIOME_IDS.put(name, id);
++            return id;
 +        } catch (Throwable t) {
 +            LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] NativeBridgeFfi.getBiomeId failed", t);
 +            return -1;
@@ -3580,7 +3587,10 @@ index 0000000000000000000000000000000000000000..9a4929f95814aa6b0484891b300bc96a
 +        @Advice.OnMethodExit
 +        public static void onExit(@Advice.This LevelChunkSection section, @Advice.Argument(0) int x, @Advice.Argument(1) int y, @Advice.Argument(2) int z, @Advice.Return(readOnly = false) BlockState state) {
 +            SectionRef ref = ref(section);
-+            if (ref != null && NativeFastPathFfi.isInitialized()) state = WorldBridge.getBlockState(ref.level, position(ref, x, y, z));
++            if (ref != null && NativeFastPathFfi.isInitialized()) {
++                state = WorldBridge.getBlockStateCoords(
++                    ref.level, (ref.chunkX << 4) + x, ref.level.getMinY() + ref.index * 16 + y, (ref.chunkZ << 4) + z);
++            }
 +        }
 +    }
 +
@@ -3606,8 +3616,8 @@ index 0000000000000000000000000000000000000000..9a4929f95814aa6b0484891b300bc96a
 +        public static void onExit(@Advice.This LevelChunkSection section, @Advice.Argument(0) int x, @Advice.Argument(1) int y, @Advice.Argument(2) int z, @Advice.Return(readOnly = false) Holder<Biome> biome) {
 +            SectionRef ref = ref(section);
 +            if (ref != null && NativeFastPathFfi.isInitialized()) {
-+                BlockPos pos = position(ref, x, y, z);
-+                Holder<Biome> result = WorldBridge.getNoiseBiomeFromPumpkin(ref.level, pos.getX(), pos.getY(), pos.getZ());
++                Holder<Biome> result = WorldBridge.getNoiseBiomeFromPumpkin(
++                    ref.level, (ref.chunkX << 4) + x, ref.level.getMinY() + ref.index * 16 + y, (ref.chunkZ << 4) + z);
 +                if (result != null) biome = result;
 +            }
 +        }
@@ -3948,7 +3958,7 @@ index 4eb21d09d814358fd57d1ca5c1b74c0366f25fc4..8e308fe3262d2ef97b32c8775e32434a
   * <p>Allows PatchBukkit's worker thread and test execution threads to be recognized as
   * valid primary tick threads by Paper's main-thread assertions.
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
-index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becbd09d51a4 100644
+index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..482140b8f909c79af19959152a9d90ff807be7cd 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
 @@ -30,6 +30,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
@@ -4067,16 +4077,71 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
          UUID uuid = (level.getWorld() != null) ? level.getWorld().getUID() : null;
          if (uuid == null) {
              return Blocks.AIR.defaultBlockState();
-@@ -475,7 +556,7 @@ public final class WorldBridge {
+@@ -475,7 +556,62 @@ public final class WorldBridge {
              if (res != null && !res.getBlockState().isEmpty()) {
                  return parseBlockState(res.getBlockState());
              }
 -        } catch (Throwable ignored) {}
 +        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
++
++        return Blocks.AIR.defaultBlockState();
++    }
++
++    /**
++     * {@link #getBlockState(Level, BlockPos)} without allocating a {@code BlockPos}; the section
++     * advices call this for every block read, so the saving matters at bulk-edit rates.
++     */
++    public static BlockState getBlockStateCoords(Level level, int x, int y, int z) {
++        if (level == null) {
++            return Blocks.AIR.defaultBlockState();
++        }
++        if (level.isOutsideBuildHeight(y)) {
++            return Blocks.VOID_AIR.defaultBlockState();
++        }
++        UUID uuid = (level.getWorld() != null) ? level.getWorld().getUID() : null;
++        if (uuid == null) {
++            return Blocks.AIR.defaultBlockState();
++        }
++
++        try {
++            if (NativeFastPathFfi.isInitialized()) {
++                int id = NativeFastPathFfi.getBlockStateId(uuid, x, y, z);
++                if (id >= 0 && id < STATE_BY_PUMPKIN_ID.length) {
++                    BlockState cached = STATE_BY_PUMPKIN_ID[id];
++                    if (cached != null) {
++                        return cached;
++                    }
++                    GetBlockDataRequest req = GetBlockDataRequest.newBuilder()
++                        .setWorldUuid(BridgeUtils.convertUuid(uuid))
++                        .setX(x)
++                        .setY(y)
++                        .setZ(z)
++                        .build();
++                    GetBlockDataResponse res = NativeBridgeFfi.getBlockData(req);
++                    if (res != null && !res.getBlockState().isEmpty()) {
++                        BlockState parsed = parseBlockState(res.getBlockState());
++                        STATE_BY_PUMPKIN_ID[id] = parsed;
++                        PUMPKIN_ID_BY_STATE.putIfAbsent(parsed, id);
++                        return parsed;
++                    }
++                }
++            }
++
++            GetBlockDataRequest req = GetBlockDataRequest.newBuilder()
++                .setWorldUuid(BridgeUtils.convertUuid(uuid))
++                .setX(x)
++                .setY(y)
++                .setZ(z)
++                .build();
++            GetBlockDataResponse res = NativeBridgeFfi.getBlockData(req);
++            if (res != null && !res.getBlockState().isEmpty()) {
++                return parseBlockState(res.getBlockState());
++            }
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
  
          return Blocks.AIR.defaultBlockState();
      }
-@@ -484,17 +565,29 @@ public final class WorldBridge {
+@@ -484,17 +620,29 @@ public final class WorldBridge {
          if (level == null || pos == null || state == null) {
              return false;
          }
@@ -4107,7 +4172,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
                  }
              }
  
-@@ -506,19 +599,35 @@ public final class WorldBridge {
+@@ -506,19 +654,35 @@ public final class WorldBridge {
                  .setZ(pos.getZ())
                  .setBlockState(blockStateStr)
                  .setApplyPhysics(applyPhysics)
@@ -4145,7 +4210,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
          }
      }
  
-@@ -539,7 +648,9 @@ public final class WorldBridge {
+@@ -539,7 +703,9 @@ public final class WorldBridge {
  
      private static LevelChunk newChunk(ServerLevel level, int x, int z) {
          Holder<Biome> voidBiome = level.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.THE_VOID);
@@ -4156,7 +4221,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
      }
  
      public static final class LevelInterceptor {
-@@ -753,11 +864,11 @@ public final class WorldBridge {
+@@ -753,11 +919,11 @@ public final class WorldBridge {
              long msb = uid != null ? uid.getMostSignificantBits() : 0;
              long lsb = uid != null ? uid.getLeastSignificantBits() : 0;
  
@@ -4173,7 +4238,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
                  org.bukkit.Chunk chunk = world.getChunkAt(x, z);
                  if (cb != null) {
                      try {
-@@ -766,7 +877,17 @@ public final class WorldBridge {
+@@ -766,7 +932,17 @@ public final class WorldBridge {
                          LOGGER.log(java.util.logging.Level.WARNING, "Error in getChunkAtAsync callback", t);
                      }
                  }
@@ -4192,7 +4257,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
          }
  
          @RuntimeType
-@@ -783,6 +904,25 @@ public final class WorldBridge {
+@@ -783,6 +959,25 @@ public final class WorldBridge {
              long msb = uid != null ? uid.getMostSignificantBits() : 0;
              long lsb = uid != null ? uid.getLeastSignificantBits() : 0;
  
@@ -4218,7 +4283,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              java.util.concurrent.CompletableFuture.runAsync(() -> {
                  if (NativeFastPathFfi.isInitialized()) {
                      for (int x = minX; x <= maxX; x++) {
-@@ -791,7 +931,7 @@ public final class WorldBridge {
+@@ -791,7 +986,7 @@ public final class WorldBridge {
                          }
                      }
                  }
@@ -4227,7 +4292,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
                  if (cb != null) {
                      try {
                          cb.run();
-@@ -799,7 +939,30 @@ public final class WorldBridge {
+@@ -799,7 +994,30 @@ public final class WorldBridge {
                          LOGGER.log(java.util.logging.Level.WARNING, "Error in getChunksAtAsync callback", t);
                      }
                  }
@@ -4259,7 +4324,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
          }
  
          @RuntimeType
-@@ -859,6 +1022,15 @@ public final class WorldBridge {
+@@ -859,6 +1077,15 @@ public final class WorldBridge {
              return true;
          }
  
@@ -4275,7 +4340,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
          @RuntimeType
          public static boolean isChunkLoaded(
              @This CraftWorld world,
-@@ -866,6 +1038,12 @@ public final class WorldBridge {
+@@ -866,6 +1093,12 @@ public final class WorldBridge {
              @Argument(1) int z
          ) {
              if (world == null || world.getHandle() == null) return false;
@@ -4288,7 +4353,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              Map<Long, LevelChunk> map = CHUNKS_BY_LEVEL.get(world.getHandle());
              return map != null && map.containsKey(ChunkPos.pack(x, z));
          }
-@@ -896,7 +1074,15 @@ public final class WorldBridge {
+@@ -896,7 +1129,15 @@ public final class WorldBridge {
              @Argument(0) int x,
              @Argument(1) int z
          ) {
@@ -4305,7 +4370,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
          }
  
          @RuntimeType
-@@ -1024,7 +1210,7 @@ public final class WorldBridge {
+@@ -1024,7 +1265,7 @@ public final class WorldBridge {
                  if (org.bukkit.Bukkit.getServer() != null) {
                      return org.bukkit.Bukkit.getServer().getViewDistance();
                  }
@@ -4314,7 +4379,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              return 10;
          }
  
-@@ -1044,7 +1230,7 @@ public final class WorldBridge {
+@@ -1044,7 +1285,7 @@ public final class WorldBridge {
                  if (org.bukkit.Bukkit.getServer() != null) {
                      return org.bukkit.Bukkit.getServer().getSimulationDistance();
                  }
@@ -4323,7 +4388,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              return 10;
          }
  
-@@ -1090,6 +1276,7 @@ public final class WorldBridge {
+@@ -1090,6 +1331,7 @@ public final class WorldBridge {
              Set<Plugin> plugins = tickets.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet());
              boolean added = plugins.add(plugin);
              if (added) {
@@ -4331,7 +4396,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
                  world.getChunkAt(x, z);
                  return true;
              }
-@@ -1117,6 +1304,9 @@ public final class WorldBridge {
+@@ -1117,6 +1359,9 @@ public final class WorldBridge {
              if (plugins.isEmpty()) {
                  tickets.remove(key);
              }
@@ -4341,7 +4406,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              return removed;
          }
  
-@@ -1135,6 +1325,8 @@ public final class WorldBridge {
+@@ -1135,6 +1380,8 @@ public final class WorldBridge {
              for (Map.Entry<Long, Set<Plugin>> entry : tickets.entrySet()) {
                  entry.getValue().remove(plugin);
              }
@@ -4350,7 +4415,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
          }
  
          @RuntimeType
-@@ -1189,11 +1381,12 @@ public final class WorldBridge {
+@@ -1189,11 +1436,12 @@ public final class WorldBridge {
                  if (res != null && res.getChunksCount() > 0) {
                      Set<Chunk> set = new HashSet<>();
                      for (patchbukkit.world.ChunkCoordProto coord : res.getChunksList()) {
@@ -4364,7 +4429,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              return Collections.emptySet();
          }
      }
-@@ -1213,8 +1406,7 @@ public final class WorldBridge {
+@@ -1213,8 +1461,7 @@ public final class WorldBridge {
                  world.setThundering(res.getIsThundering());
                  world.setPVP(res.getPvp());
              }
@@ -4374,7 +4439,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1231,8 +1423,7 @@ public final class WorldBridge {
+@@ -1231,8 +1478,7 @@ public final class WorldBridge {
              if (res != null) {
                  return res.getSeed();
              }
@@ -4384,7 +4449,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
          return fallback;
-@@ -1250,8 +1441,7 @@ public final class WorldBridge {
+@@ -1250,8 +1496,7 @@ public final class WorldBridge {
              if (res != null) {
                  return res.getPvp();
              }
@@ -4394,7 +4459,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
          return fallback;
-@@ -1269,8 +1459,7 @@ public final class WorldBridge {
+@@ -1269,8 +1514,7 @@ public final class WorldBridge {
              if (res != null && !res.getDifficulty().isEmpty()) {
                  return Difficulty.valueOf(res.getDifficulty().toUpperCase(Locale.ROOT));
              }
@@ -4404,7 +4469,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
          return fallback;
-@@ -1288,8 +1477,7 @@ public final class WorldBridge {
+@@ -1288,8 +1532,7 @@ public final class WorldBridge {
              if (res != null) {
                  return new Location(world, res.getSpawnX(), res.getSpawnY(), res.getSpawnZ(), res.getSpawnAngle(), 0.0f);
              }
@@ -4414,7 +4479,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
          return fallback;
-@@ -1306,8 +1494,7 @@ public final class WorldBridge {
+@@ -1306,8 +1549,7 @@ public final class WorldBridge {
                      .setFullTime(world.getFullTime())
                      .build()
              );
@@ -4424,7 +4489,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1326,8 +1513,7 @@ public final class WorldBridge {
+@@ -1326,8 +1568,7 @@ public final class WorldBridge {
                      .setClearWeatherDuration(world.getClearWeatherDuration())
                      .build()
              );
@@ -4434,7 +4499,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1345,8 +1531,7 @@ public final class WorldBridge {
+@@ -1345,8 +1586,7 @@ public final class WorldBridge {
                      .setAngle(angle)
                      .build()
              );
@@ -4444,7 +4509,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1361,8 +1546,7 @@ public final class WorldBridge {
+@@ -1361,8 +1601,7 @@ public final class WorldBridge {
                      .setDifficulty(difficulty.name())
                      .build()
              );
@@ -4454,7 +4519,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1379,8 +1563,7 @@ public final class WorldBridge {
+@@ -1379,8 +1618,7 @@ public final class WorldBridge {
                      .setForced(forced)
                      .build()
              );
@@ -4464,7 +4529,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1394,8 +1577,7 @@ public final class WorldBridge {
+@@ -1394,8 +1632,7 @@ public final class WorldBridge {
                      .setWorldUuid(BridgeUtils.convertUuid(world.getUID()))
                      .build()
              );
@@ -4474,7 +4539,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1503,8 +1685,7 @@ public final class WorldBridge {
+@@ -1503,8 +1740,7 @@ public final class WorldBridge {
                      .setPvp(pvp)
                      .build()
              );
@@ -4484,7 +4549,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1534,8 +1715,7 @@ public final class WorldBridge {
+@@ -1534,8 +1770,7 @@ public final class WorldBridge {
                      .setSeed(seed)
                      .build()
              );
@@ -4494,7 +4559,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1606,8 +1786,7 @@ public final class WorldBridge {
+@@ -1606,8 +1841,7 @@ public final class WorldBridge {
                      .setData(com.google.protobuf.ByteString.copyFrom(encodedData))
                      .build()
              );
@@ -4504,7 +4569,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1635,8 +1814,7 @@ public final class WorldBridge {
+@@ -1635,8 +1869,7 @@ public final class WorldBridge {
                      .setBreakBlocks(breakBlocks)
                      .build()
              );
@@ -4514,7 +4579,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1660,8 +1838,7 @@ public final class WorldBridge {
+@@ -1660,8 +1893,7 @@ public final class WorldBridge {
                      return map.get(rule);
                  }
              }
@@ -4524,7 +4589,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
          return fallback;
-@@ -1683,7 +1860,7 @@ public final class WorldBridge {
+@@ -1683,7 +1915,7 @@ public final class WorldBridge {
              if (type == Integer.class) {
                  return (T) Integer.valueOf(Integer.parseInt(raw));
              }
@@ -4533,7 +4598,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
          return fallback;
      }
  
-@@ -1698,8 +1875,7 @@ public final class WorldBridge {
+@@ -1698,8 +1930,7 @@ public final class WorldBridge {
                      .setValue(value)
                      .build()
              );
@@ -4543,7 +4608,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1734,8 +1910,7 @@ public final class WorldBridge {
+@@ -1734,8 +1965,7 @@ public final class WorldBridge {
                      }
                  }
              }
@@ -4553,7 +4618,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
          return fallback;
-@@ -1762,8 +1937,7 @@ public final class WorldBridge {
+@@ -1762,8 +1992,7 @@ public final class WorldBridge {
                          return holderOpt.get();
                      }
                  }
@@ -4563,7 +4628,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
                  SYNCING.set(false);
              }
          }
-@@ -1790,8 +1964,7 @@ public final class WorldBridge {
+@@ -1790,8 +2019,7 @@ public final class WorldBridge {
              if (res != null) {
                  return res.getY();
              }
@@ -4573,7 +4638,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
          return fallback;
-@@ -1831,8 +2004,7 @@ public final class WorldBridge {
+@@ -1831,8 +2059,7 @@ public final class WorldBridge {
                      default -> (byte) Math.max(blockLight, skyLight);
                  };
              }
@@ -4583,7 +4648,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
          return fallback;
-@@ -1851,19 +2023,50 @@ public final class WorldBridge {
+@@ -1851,19 +2078,50 @@ public final class WorldBridge {
                      .setEffectOnly(effectOnly)
                      .build()
              );
@@ -4641,7 +4706,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              GetBlockEntityNbtResponse res = NativeBridgeFfi.getBlockEntityNbt(
                  GetBlockEntityNbtRequest.newBuilder()
                      .setWorldUuid(BridgeUtils.convertUuid(level.getWorld().getUID()))
-@@ -1874,35 +2077,273 @@ public final class WorldBridge {
+@@ -1874,35 +2132,273 @@ public final class WorldBridge {
              );
              if (res != null && res.getExists() && !res.getNbt().isEmpty()) {
                  try (DataInputStream dis = new DataInputStream(new ByteArrayInputStream(res.getNbt().toByteArray()))) {
@@ -4929,7 +4994,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              if (nbt == null) return;
              ByteArrayOutputStream baos = new ByteArrayOutputStream();
              try (DataOutputStream dos = new DataOutputStream(baos)) {
-@@ -1918,8 +2359,7 @@ public final class WorldBridge {
+@@ -1918,8 +2414,7 @@ public final class WorldBridge {
                      .setRemove(false)
                      .build()
              );
@@ -4939,7 +5004,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1943,8 +2383,7 @@ public final class WorldBridge {
+@@ -1943,8 +2438,7 @@ public final class WorldBridge {
                  border.setWarningTimeTicks(data.getWarningTime());
                  border.setWarningDistance(data.getWarningBlocks());
              }
@@ -4949,7 +5014,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -1977,8 +2416,7 @@ public final class WorldBridge {
+@@ -1977,8 +2471,7 @@ public final class WorldBridge {
                      .setBorder(data)
                      .build()
              );
@@ -4959,7 +5024,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
              SYNCING.set(false);
          }
      }
-@@ -2121,6 +2559,13 @@ public final class WorldBridge {
+@@ -2121,6 +2614,13 @@ public final class WorldBridge {
          }
      }
  
@@ -4973,7 +5038,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..3cb79c278b5c604e4cb9fc37f0c4becb
      public static final class OnBlockEntityStateUpdateAdvice {
          @Advice.OnMethodExit
          public static void onExit(@Advice.This CraftBlockEntityState<?> state, @Advice.Return boolean updated) {
-@@ -2225,12 +2670,12 @@ public final class WorldBridge {
+@@ -2225,12 +2725,12 @@ public final class WorldBridge {
              if (res != null) {
                  for (patchbukkit.world.ChunkCoordProto coord : res.getChunksList()) {
                      if (coord.getX() == x && coord.getZ() == z) {
@@ -5432,7 +5497,7 @@ index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..91735cffb57f8b0fe22d83043f05311e
                                      buf.getBytes(buf.readerIndex(), bytes);
                                      patchbukkit.bridge.NativeBridgeFfi.sendRawPacket(
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
-index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3dfaa7163 100644
+index 2292831fa7e46b7fac2657f24d6e543ce57877b2..ca536485f92b4486e7709042fa093f8d36062b64 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 @@ -37,7 +37,8 @@ public final class VirtualChannelManager {
@@ -5459,7 +5524,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
          }
      }
  
-@@ -60,6 +63,19 @@ public final class VirtualChannelManager {
+@@ -60,12 +63,25 @@ public final class VirtualChannelManager {
          UUID uuid,
          String name,
          int entityId
@@ -5479,6 +5544,13 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
      ) {
          if (uuid == null) return null;
          net.minecraft.server.level.ServerPlayer existing = serverPlayers.get(uuid);
+         if (existing != null) {
+             if (entityId > 0 && existing.getId() != entityId) {
+-                existing.setId(entityId);
++                org.patchbukkit.bootstrap.EntityBridge.changeEntityId(existing, entityId);
+                 PatchBukkitVirtualChannel ch = channels.get(uuid);
+                 if (ch != null && org.patchbukkit.bootstrap.HeadlessPaperServer.isBooted()) {
+                     ch.setSuppressOutboundBridge(true);
 @@ -86,8 +102,7 @@ public final class VirtualChannelManager {
                                  ds.usesAuthentication(),
                                  ds.enforceSecureProfile()
@@ -5534,7 +5606,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
          }
          return new java.net.InetSocketAddress("127.0.0.1", 54321);
      }
-@@ -263,16 +278,21 @@ public final class VirtualChannelManager {
+@@ -263,16 +278,25 @@ public final class VirtualChannelManager {
          net.minecraft.server.level.ServerPlayer sp
      ) {
          if (level == null || sp == null) return;
@@ -5559,13 +5631,17 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
 +                    level.players().add(sp);
 +                }
 +            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
++            // Paper marks an entity valid when its chunk starts tracking it, which never happens for
++            // chunks Paper does not load. A player in the world is valid (Entity#isValid, and
++            // Player#isImmobile, which gates sending open-screen packets).
++            sp.valid = true;
 +        } finally {
 +            org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(previous);
 +        }
      }
  
      public static void updatePlayerEntityId(
-@@ -301,11 +321,11 @@ public final class VirtualChannelManager {
+@@ -301,11 +325,11 @@ public final class VirtualChannelManager {
              if (level.getEntity(sp.getId()) == sp) {
                  level.removePlayerImmediately(sp, reason);
              }
@@ -5579,7 +5655,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
      }
  
      public void movePlayerToWorld(
-@@ -330,14 +350,14 @@ public final class VirtualChannelManager {
+@@ -330,14 +354,14 @@ public final class VirtualChannelManager {
          for (UUID uuid : new java.util.ArrayList<>(serverPlayers.keySet())) {
              try {
                  removePlayer(uuid);
@@ -5596,7 +5672,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
          }
          channels.clear();
          serverPlayers.clear();
-@@ -403,7 +423,7 @@ public final class VirtualChannelManager {
+@@ -403,7 +427,7 @@ public final class VirtualChannelManager {
              }
              try {
                  sp.getBukkitEntity().taskScheduler.retire();
@@ -5605,7 +5681,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
              if (sp.connection != null && sp.connection.connection != null) {
                  net.minecraft.server.network.ServerConnectionListener scl = ds.getConnection();
                  if (scl != null && scl.getConnections() != null) {
-@@ -443,7 +463,7 @@ public final class VirtualChannelManager {
+@@ -443,7 +467,7 @@ public final class VirtualChannelManager {
                              map.remove(uuid);
                          }
                      }
@@ -5614,7 +5690,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
                  try {
                      java.lang.reflect.Field byNameField = null;
                      Class<?> curPl = pl.getClass();
-@@ -465,7 +485,7 @@ public final class VirtualChannelManager {
+@@ -465,7 +489,7 @@ public final class VirtualChannelManager {
                              byName.values().removeIf(p -> p == sp);
                          }
                      }
@@ -5623,7 +5699,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
              }
          }
  
-@@ -492,7 +512,7 @@ public final class VirtualChannelManager {
+@@ -492,7 +516,7 @@ public final class VirtualChannelManager {
              if (!io.papermc.paper.network.ChannelInitializeListenerHolder.getListeners().isEmpty()) {
                  return true;
              }
@@ -5632,7 +5708,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
          try {
              if (!org.patchbukkit.bootstrap.HeadlessPaperServer.isBooted()) return false;
              net.minecraft.server.network.ServerConnectionListener scl =
-@@ -514,7 +534,7 @@ public final class VirtualChannelManager {
+@@ -514,7 +538,7 @@ public final class VirtualChannelManager {
                      }
                  }
              }
@@ -5641,7 +5717,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
          return false;
      }
  
-@@ -547,8 +567,16 @@ public final class VirtualChannelManager {
+@@ -547,8 +571,16 @@ public final class VirtualChannelManager {
       */
      public void tickChannels() {
          for (PatchBukkitVirtualChannel ch : channels.values()) {
@@ -5660,7 +5736,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
              }
          }
      }
-@@ -563,6 +591,11 @@ public final class VirtualChannelManager {
+@@ -563,6 +595,11 @@ public final class VirtualChannelManager {
              net.minecraft.network.ProtocolInfo<net.minecraft.network.protocol.game.ClientGamePacketListener> outboundProtocol,
              net.minecraft.network.Connection connection
      ) {
@@ -5672,7 +5748,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
          try {
              net.minecraft.server.network.ServerConnectionListener scl = dedicatedServer.getConnection();
              if (scl != null) {
-@@ -643,7 +676,7 @@ public final class VirtualChannelManager {
+@@ -643,7 +680,7 @@ public final class VirtualChannelManager {
              if (channel.pipeline().get("encoder") != null) {
                  channel.pipeline().replace("encoder", "encoder", new net.minecraft.network.PacketEncoder<>(outboundProtocol));
              }
@@ -5681,7 +5757,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
                  channel.pipeline().replace("packet_handler", "packet_handler", connection);
              }
  
-@@ -657,7 +690,7 @@ public final class VirtualChannelManager {
+@@ -657,7 +694,7 @@ public final class VirtualChannelManager {
                          try {
                              f.set(handler, bukkitPlayer);
                              LOGGER.info("[VirtualChannelManager] Bound Player to " + handlerName + "." + f.getName());
@@ -5690,7 +5766,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
                      }
                  }
              }
-@@ -668,6 +701,9 @@ public final class VirtualChannelManager {
+@@ -668,6 +705,9 @@ public final class VirtualChannelManager {
                  org.bukkit.event.player.PlayerJoinEvent joinEvent =
                          new org.bukkit.event.player.PlayerJoinEvent(bukkitPlayer, net.kyori.adventure.text.Component.empty());
                  org.bukkit.Bukkit.getPluginManager().callEvent(joinEvent);
@@ -5700,7 +5776,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
              } catch (Throwable t) {
                  LOGGER.log(Level.WARNING, "[VirtualChannelManager] Failed dispatching PlayerJoinEvent for " + name, t);
              }
-@@ -723,22 +759,31 @@ public final class VirtualChannelManager {
+@@ -723,22 +763,31 @@ public final class VirtualChannelManager {
          int payloadLen,
          int isOutbound
      ) {
@@ -5748,7 +5824,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..0c0e06607e74cb26efe82668c92fdeb3
      }
  
      public void handlePacketReceived(UUID uuid, int packetId, byte[] payload) {
-@@ -858,7 +903,7 @@ public final class VirtualChannelManager {
+@@ -858,7 +907,7 @@ public final class VirtualChannelManager {
                                      java.lang.reflect.Field jtField = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("justTeleported");
                                      jtField.setAccessible(true);
                                      jtField.setBoolean(sp.connection, true);
