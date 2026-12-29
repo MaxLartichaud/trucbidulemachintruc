@@ -2782,6 +2782,57 @@ index 7049c04d09dcc171157d7e8c9a9bc720a51b6ebc..d41b08ab8c6f5e468fdbbb36671615c3
      #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
      async fn pot_insertion_counts_only_accepted_items_and_never_breaks_tools()
      -> Result<(), Box<dyn std::error::Error>> {
+diff --git a/crates/pumpkin-core/src/plugin/api/events/mod.rs b/crates/pumpkin-core/src/plugin/api/events/mod.rs
+index cbd47122ab8afe285bb228f0c0919876ba3ba5f6..20227522cab7dd6544ffa1ce0fd8cc7678e77fc8 100644
+--- a/crates/pumpkin-core/src/plugin/api/events/mod.rs
++++ b/crates/pumpkin-core/src/plugin/api/events/mod.rs
+@@ -64,8 +64,16 @@ impl dyn Payload + '_ {
+     /// # Returns
+     /// `Some(Arc<T>)` if the downcast succeeds, None otherwise.
+     pub fn downcast_arc<T: Payload + 'static>(payload: Arc<dyn Payload>) -> Option<Arc<T>> {
+-        if payload.get_name() == T::get_name_static() {
+-            // SAFETY: Type name matches `T::get_name_static()`, guaranteeing underlying type is `T`.
++        // The name check alone is not enough across compilation boundaries: a host/plugin
++        // build mismatch (different layout for the same named type) would reinterpret the
++        // payload with a corrupt layout. Require size and alignment to agree as well and
++        // skip the handler on mismatch instead of invoking undefined behavior.
++        if payload.get_name() == T::get_name_static()
++            && std::mem::size_of_val(&*payload) == std::mem::size_of::<T>()
++            && std::mem::align_of_val(&*payload) == std::mem::align_of::<T>()
++        {
++            // SAFETY: Type name, size and alignment match `T`; the payload was allocated as
++            // `T` by a compatible build, so the `Arc<T>` reinterpretation is sound.
+             unsafe {
+                 let raw = Arc::into_raw(payload);
+                 let typed = raw.cast::<T>();
+@@ -84,8 +92,11 @@ impl dyn Payload + '_ {
+     /// # Returns
+     /// Some(&mut T) if the downcast succeeds, None otherwise.
+     pub fn downcast_mut<T: Payload + 'static>(&mut self) -> Option<&mut T> {
+-        if self.get_name() == T::get_name_static() {
+-            // SAFETY: Type name matches `T::get_name_static()`, guaranteeing underlying type is `T`.
++        if self.get_name() == T::get_name_static()
++            && std::mem::size_of_val(&*self) == std::mem::size_of::<T>()
++            && std::mem::align_of_val(&*self) == std::mem::align_of::<T>()
++        {
++            // SAFETY: Type name, size and alignment match `T` (see `downcast_arc`).
+             unsafe { Some(&mut *(std::ptr::from_mut::<dyn Payload>(self).cast::<T>())) }
+         } else {
+             None
+@@ -100,8 +111,11 @@ impl dyn Payload + '_ {
+     /// # Returns
+     /// Some(&T) if the downcast succeeds, None otherwise.
+     pub fn downcast_ref<T: Payload + 'static>(&self) -> Option<&T> {
+-        if self.get_name() == T::get_name_static() {
+-            // SAFETY: Type name matches `T::get_name_static()`, guaranteeing underlying type is `T`.
++        if self.get_name() == T::get_name_static()
++            && std::mem::size_of_val(self) == std::mem::size_of::<T>()
++            && std::mem::align_of_val(self) == std::mem::align_of::<T>()
++        {
++            // SAFETY: Type name, size and alignment match `T` (see `downcast_arc`).
+             unsafe { Some(&*(std::ptr::from_ref::<dyn Payload>(self).cast::<T>())) }
+         } else {
+             None
 diff --git a/crates/pumpkin-core/src/server/builtin_test_functions/mod.rs b/crates/pumpkin-core/src/server/builtin_test_functions/mod.rs
 index 92234161a0ad2d20faf7cc78dd62644a35417f7e..0d1378c59973e78898d98998e98cad00a423b4f3 100644
 --- a/crates/pumpkin-core/src/server/builtin_test_functions/mod.rs
@@ -5730,7 +5781,7 @@ index 7536e57575a78a30f5836a3d0ff57af5b9b07f6d..f0bcfca060f08ce5f6932c8750b0b0e4
 +    }
 +}
 diff --git a/crates/pumpkin-wasm-host/src/commands/executor.rs b/crates/pumpkin-wasm-host/src/commands/executor.rs
-index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..ff82d3928a2a97f36c2d91c28446e76005815460 100644
+index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d22083e4c8b7 100644
 --- a/crates/pumpkin-wasm-host/src/commands/executor.rs
 +++ b/crates/pumpkin-wasm-host/src/commands/executor.rs
 @@ -9,15 +9,26 @@ use crate::pumpkin::plugin::command::{CommandError as CommandErrorWit, Suggestio
@@ -5762,7 +5813,61 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..ff82d3928a2a97f36c2d91c28446e760
  fn map_command_result(
      state: &mut PluginHostState,
      result: Result<i32, CommandErrorWit>,
-@@ -165,20 +176,15 @@ impl CommandCallbacks for WasmPlugin {
+@@ -41,6 +52,21 @@ fn map_command_result(
+     }
+ }
+ 
++/// Runs `fut` on the server runtime from any calling thread. Command blocks execute Wasm
++/// commands on simulation threads that never entered a Tokio reactor, where
++/// `block_in_place` panics; only use it when already inside the runtime (player chat path),
++/// otherwise drive the future with the stored server handle directly.
++fn run_on_server_runtime<F>(runtime: tokio::runtime::Handle, fut: F) -> F::Output
++where
++    F: std::future::Future,
++{
++    if tokio::runtime::Handle::try_current().is_ok() {
++        tokio::task::block_in_place(|| runtime.block_on(fut))
++    } else {
++        runtime.block_on(fut)
++    }
++}
++
+ impl CommandCallbacks for WasmPlugin {
+     fn execute(
+         self: Arc<Self>,
+@@ -58,9 +84,8 @@ impl CommandCallbacks for WasmPlugin {
+         let plugin = Arc::clone(&self);
+         let runtime = server.runtime.clone();
+ 
+-        tokio::task::block_in_place(|| {
+-            runtime.block_on(async {
+-                self.store
++        run_on_server_runtime(runtime, async {
++            self.store
+                     .call_guest(move |mut guest| {
+                         Box::pin(async move {
+                             let (sender_resource, server_resource, args_resource) =
+@@ -113,7 +138,6 @@ impl CommandCallbacks for WasmPlugin {
+                             .color(Color::Named(NamedColor::Red)),
+                         )
+                     })?
+-            })
+         })
+     }
+ 
+@@ -136,9 +160,8 @@ impl CommandCallbacks for WasmPlugin {
+         let runtime = server.runtime.clone();
+ 
+         // The console asks for suggestions from its own thread, outside Tokio
+-        tokio::task::block_in_place(|| {
+-            runtime.block_on(async {
+-                match self
++        run_on_server_runtime(runtime, async {
++            match self
+                     .store
+                     .call_guest(move |mut guest| {
+                         Box::pin(async move {
+@@ -165,20 +188,15 @@ impl CommandCallbacks for WasmPlugin {
                                  .await;
                              guest.with(|mut store| {
                                  response.map(|response| {
@@ -5789,7 +5894,11 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..ff82d3928a2a97f36c2d91c28446e760
                                  })
                              })
                          })
-@@ -195,3 +201,19 @@ impl CommandCallbacks for WasmPlugin {
+@@ -191,7 +209,22 @@ impl CommandCallbacks for WasmPlugin {
+                         Suggestions::empty()
+                     }
+                 }
+-            })
          })
      }
  }
