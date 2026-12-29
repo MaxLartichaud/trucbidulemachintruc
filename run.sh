@@ -130,6 +130,11 @@ test_java() {
 
 test_rust() {
     setup
+    # The PatchBukkit Rust build script embeds ../java/patchbukkit/build/libs/patchbukkit.jar;
+    # build it first when running this suite on its own (e.g. in CI without the build job).
+    if [[ ! -f "$ROOT/patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar" ]]; then
+        (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar)
+    fi
     (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo test --locked --lib "${cargo_args[@]}")
 }
 

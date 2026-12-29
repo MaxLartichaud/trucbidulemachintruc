@@ -44,9 +44,27 @@ jobs:
           # uses fat LTO with codegen-units = 1, the single slowest step).
           echo "CARGO_PROFILE_RELEASE_LTO=thin" >> "$GITHUB_ENV"
           echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
-      - name: Enable sccache
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Install sccache
+        run: |
+          set -o pipefail
+          ok=""
+          for ver in v0.8.2 v0.8.1 v0.8.0; do
+            url="https://github.com/mozilla/sccache/releases/download/${ver}/sccache-${ver}-x86_64-unknown-linux-gnu.tar.gz"
+            if curl -fsSL --retry 3 "$url" | tar -xz -C "$RUNNER_TEMP" --strip-components=1 "sccache-${ver}-x86_64-unknown-linux-gnu/sccache"; then
+              ok="$ver"
+              break
+            fi
+          done
+          if [[ -n "$ok" ]]; then
+            echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+            echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+            echo "SCCACHE_CACHE_SIZE=10G" >> "$GITHUB_ENV"
+            "$RUNNER_TEMP/sccache" --version
+            echo "::notice title=sccache installed::sccache $ok wired as RUSTC_WRAPPER with the GitHub Actions cache backend"
+          else
+            echo "::warning title=sccache unavailable::Continuing without sccache"
+          fi
       - name: Prepare pinned sources
         run: |
           ./run.sh setup
@@ -101,6 +119,13 @@ jobs:
                   payload = base64.b64encode(gzip.compress(delta.encode(), mtime=0)).decode()
                   print('::notice title=PatchBukkit lock delta (gzip/base64)::' + payload)
           PY
+      - name: Report sccache stats (build)
+        if: ${{ always() }}
+        run: |
+          if command -v sccache >/dev/null 2>&1; then
+            stats=$(sccache --show-stats 2>/dev/null | grep -iE 'hits|misses|requests' | tr '\n' ' ' | cut -c1-400)
+            echo "::notice title=sccache stats (build)::${stats:-n/a}"
+          fi
       - name: Upload PatchBukkit artifacts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5
@@ -180,10 +205,41 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Enable sccache
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Install sccache
+        run: |
+          set -o pipefail
+          ok=""
+          for ver in v0.8.2 v0.8.1 v0.8.0; do
+            url="https://github.com/mozilla/sccache/releases/download/${ver}/sccache-${ver}-x86_64-unknown-linux-gnu.tar.gz"
+            if curl -fsSL --retry 3 "$url" | tar -xz -C "$RUNNER_TEMP" --strip-components=1 "sccache-${ver}-x86_64-unknown-linux-gnu/sccache"; then
+              ok="$ver"
+              break
+            fi
+          done
+          if [[ -n "$ok" ]]; then
+            echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+            echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+            echo "SCCACHE_CACHE_SIZE=10G" >> "$GITHUB_ENV"
+            "$RUNNER_TEMP/sccache" --version
+            echo "::notice title=sccache installed::sccache $ok wired as RUSTC_WRAPPER with the GitHub Actions cache backend"
+          else
+            echo "::warning title=sccache unavailable::Continuing without sccache"
+          fi
+      - name: Cache Gradle / Paperweight
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('patchbukkit/java/build.gradle.kts', 'patchbukkit/java/settings.gradle.kts', 'patchbukkit/java/gradle.properties', 'patchbukkit/java/gradle/wrapper/gradle-wrapper.properties', 'patchbukkit/java/patchbukkit/build.gradle.kts') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - name: Prepare pinned sources
         run: ./run.sh setup
       # Tests run in the dev profile (opt-level 0): identical logic coverage
@@ -210,6 +266,13 @@ jobs:
           PY
             exit 1
           fi
+      - name: Report sccache stats (test-rust)
+        if: ${{ always() }}
+        run: |
+          if command -v sccache >/dev/null 2>&1; then
+            stats=$(sccache --show-stats 2>/dev/null | grep -iE 'hits|misses|requests' | tr '\n' ' ' | cut -c1-400)
+            echo "::notice title=sccache stats (test-rust)::${stats:-n/a}"
+          fi
       - name: Upload PatchBukkit Rust test diagnostics
         if: ${{ always() }}
         uses: actions/upload-artifact@v5
@@ -225,9 +288,27 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - name: Enable sccache
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Install sccache
+        run: |
+          set -o pipefail
+          ok=""
+          for ver in v0.8.2 v0.8.1 v0.8.0; do
+            url="https://github.com/mozilla/sccache/releases/download/${ver}/sccache-${ver}-x86_64-unknown-linux-gnu.tar.gz"
+            if curl -fsSL --retry 3 "$url" | tar -xz -C "$RUNNER_TEMP" --strip-components=1 "sccache-${ver}-x86_64-unknown-linux-gnu/sccache"; then
+              ok="$ver"
+              break
+            fi
+          done
+          if [[ -n "$ok" ]]; then
+            echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+            echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+            echo "SCCACHE_CACHE_SIZE=10G" >> "$GITHUB_ENV"
+            "$RUNNER_TEMP/sccache" --version
+            echo "::notice title=sccache installed::sccache $ok wired as RUSTC_WRAPPER with the GitHub Actions cache backend"
+          else
+            echo "::warning title=sccache unavailable::Continuing without sccache"
+          fi
       - name: Prepare pinned sources
         run: ./run.sh setup
       # Dev profile for the same reason as the PatchBukkit Rust job above.
@@ -268,6 +349,13 @@ jobs:
           PY
             fi
             exit 1
+          fi
+      - name: Report sccache stats (test-core)
+        if: ${{ always() }}
+        run: |
+          if command -v sccache >/dev/null 2>&1; then
+            stats=$(sccache --show-stats 2>/dev/null | grep -iE 'hits|misses|requests' | tr '\n' ' ' | cut -c1-400)
+            echo "::notice title=sccache stats (test-core)::${stats:-n/a}"
           fi
       - name: Upload Pumpkin core test diagnostics
         if: ${{ always() }}
