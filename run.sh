@@ -82,23 +82,29 @@ done
 
 build() {
     setup
-    # The three components are independent (the Rust crates compile from the
-    # patched sources, not from each other's outputs), so build them at once.
-    # Set PATCHBUKKIT_SERIAL_BUILD=1 to keep the old sequential behavior.
+    # Gradle produces patchbukkit.jar, which the PatchBukkit Rust build script
+    # copies into resources/jassets, so the patchbukkit/rust cargo build must
+    # wait for Gradle to finish. Pumpkin's build does not depend on either and
+    # overlaps both. Set PATCHBUKKIT_SERIAL_BUILD=1 for the sequential order.
     if [[ -n "${PATCHBUKKIT_SERIAL_BUILD:-}" ]]; then
         (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar)
         (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo build --locked "${cargo_args[@]}")
         (cd "$ROOT/pumpkin" && cargo build --locked -p pumpkin "${cargo_args[@]}")
         return
     fi
-    (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar) &
-    local gradle_pid=$!
-    (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo build --locked "${cargo_args[@]}") &
-    local rust_pid=$!
     (cd "$ROOT/pumpkin" && cargo build --locked -p pumpkin "${cargo_args[@]}") &
     local pumpkin_pid=$!
+    (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar) &
+    local gradle_pid=$!
     local failed=0
     wait "$gradle_pid" || failed=1
+    if [[ "$failed" -ne 0 ]]; then
+        wait "$pumpkin_pid" || true
+        echo "error: Gradle build failed (see output above)" >&2
+        return 1
+    fi
+    (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo build --locked "${cargo_args[@]}") &
+    local rust_pid=$!
     wait "$rust_pid" || failed=1
     wait "$pumpkin_pid" || failed=1
     if [[ "$failed" -ne 0 ]]; then
