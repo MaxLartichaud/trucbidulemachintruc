@@ -78,8 +78,51 @@ index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..97f8e575a03a40a3809aacb32ef577ca
      isZip64 = true
      duplicatesStrategy = DuplicatesStrategy.EXCLUDE
      manifest {
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/BridgePatcher.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/BridgePatcher.java
+index 3a1f072bb2f33ee90695d607fd59ac6e5cca7daf..1704082b16a1f5449d3b8b2c2d115111e612faee 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/BridgePatcher.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/BridgePatcher.java
+@@ -62,9 +62,19 @@ public final class BridgePatcher {
+      */
+     public static synchronized void applyAll() {
+         if (PENDING.isEmpty()) return;
+-        ByteBuddyAgent.install();
++        try {
++            ByteBuddyAgent.install();
++        } catch (Throwable t) {
++            // Self-attach can fail on some JDK/OS combinations (notably Windows
++            // JDK 25, see PatchBukkit #42). Degrade loudly instead of aborting
++            // the boot, and keep the pending transforms so a later retry
++            // (e.g. after the classpath settles) can still apply them.
++            LOGGER.log(Level.SEVERE, "[PatchBukkit] Failed to install the ByteBuddy agent; bridge patches are NOT applied and plugin compatibility will be degraded. On JDK 25 ensure dynamic agent loading and self-attach are permitted (-XX:+EnableDynamicAgentLoading -Djdk.attach.allowAttachSelf=true).", t);
++            return;
++        }
+         ByteBuddy byteBuddy = new ByteBuddy();
+ 
++        List<Class<?>> applied = new ArrayList<>();
+         for (Map.Entry<Class<?>, List<NamedTransform>> entry : PENDING.entrySet()) {
+             Class<?> target = entry.getKey();
+             List<NamedTransform> transforms = entry.getValue();
+@@ -81,12 +91,16 @@ public final class BridgePatcher {
+                     .make()
+                     .load(target.getClassLoader(), ClassReloadingStrategy.fromInstalledAgent());
+                 APPLIED.put(target, Collections.unmodifiableList(sources));
++                applied.add(target);
+                 LOGGER.info("[PatchBukkit] Patched " + target.getName() + " with " + sources.size() + " bridge(s): " + sources);
+             } catch (Throwable t) {
+                 LOGGER.log(Level.WARNING, "[PatchBukkit] Failed to apply composed ByteBuddy patch to " + target.getName(), t);
+             }
+         }
+-        PENDING.clear();
++        // Only consumed transforms are dropped; failures stay pending for retry.
++        for (Class<?> target : applied) {
++            PENDING.remove(target);
++        }
+     }
+ 
+     /** Returns the list of bridge sources applied to {@code target} (for diagnostics & tests). */
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
-index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329a9fc3bda 100644
+index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476cd9f6c13e 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 @@ -29,7 +29,7 @@ import patchbukkit.command.RegisterCommandRequest;
@@ -274,7 +317,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
      }
  
      public static void onBukkitCommandRegistered(String label, String fallbackPrefix, Command command) {
-@@ -268,59 +292,74 @@ public final class CommandBridge {
+@@ -268,59 +292,99 @@ public final class CommandBridge {
                  }
              }
          }
@@ -369,6 +412,31 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
 +            REGISTERED_COMMANDS.remove(name, owner);
 +            for (String alias : aliases) REGISTERED_COMMANDS.remove(alias, owner);
 +            LOGGER.log(Level.WARNING, "Failed to register command to native bridge: " + name, t);
++        }
++    }
++
++    /**
++     * Drops every mirrored-command registry entry owned by {@code pluginName}.
++     *
++     * <p>Called when a plugin is disabled so that stale entries cannot keep winning
++     * the dispatch gate in {@link #dispatchBrigadierPlugin} (nor block a different
++     * plugin from claiming the label afterwards). If the plugin is re-enabled, its
++     * registration hooks run again and re-claim the labels through the normal path.
++     * Note this only clears our mirror registry; Paper retains its own command map
++     * entries, and the labels are already unreachable through it once the owning
++     * plugin is disabled.
++     */
++    public static void onPluginDisabled(String pluginName) {
++        if (pluginName == null || pluginName.isBlank()) return;
++        int removed = 0;
++        for (Map.Entry<String, String> entry : REGISTERED_COMMANDS.entrySet()) {
++            if (pluginName.equalsIgnoreCase(entry.getValue())
++                && REGISTERED_COMMANDS.remove(entry.getKey(), entry.getValue())) {
++                removed++;
++            }
++        }
++        if (removed > 0) {
++            LOGGER.info("[PatchBukkit] Cleared " + removed + " mirrored command registration(s) of disabled plugin '" + pluginName + "'");
          }
      }
  
@@ -383,7 +451,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
      private static volatile int lastKnownCommandCount = -1;
  
      public static void checkAndSyncIfNeeded() {
-@@ -351,33 +390,19 @@ public final class CommandBridge {
+@@ -351,33 +415,19 @@ public final class CommandBridge {
              String key = entry.getKey();
              if (key == null) continue;
              String cleanKey = key.trim().toLowerCase(java.util.Locale.ROOT);
@@ -422,7 +490,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
                      }
                  }
              }
-@@ -385,24 +410,8 @@ public final class CommandBridge {
+@@ -385,24 +435,8 @@ public final class CommandBridge {
              LOGGER.log(Level.FINE, "PaperCommands dispatcher not available for sync", t);
          }
  
@@ -449,7 +517,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
      }
  
      private static org.bukkit.command.CommandSender resolveSender(
-@@ -505,11 +514,13 @@ public final class CommandBridge {
+@@ -505,11 +539,13 @@ public final class CommandBridge {
                          LOGGER.info("[PatchBukkit] ServerCommandEvent was cancelled (handled by plugin) for: " + commandLabel(cmdWithoutSlash));
                          return true;
                      }
@@ -468,7 +536,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
                      }
                  } catch (Throwable t) {
                      LOGGER.log(Level.WARNING, "[PatchBukkit] Error firing ServerCommandEvent for: " + commandLabel(cmdWithoutSlash), redacted(t));
-@@ -518,6 +529,8 @@ public final class CommandBridge {
+@@ -518,6 +554,8 @@ public final class CommandBridge {
  
              if (HeadlessPaperServer.isBooted()) {
                  try {
@@ -477,7 +545,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
                      boolean handled = HeadlessPaperServer.get().server.dispatchCommand(sender, cmdWithoutSlash);
                      LOGGER.info("[PatchBukkit] dispatchCommand('" + commandLabel(cmdWithoutSlash) + "') sender=" + sender.getName()
                          + " (" + sender.getClass().getSimpleName() + ") -> " + handled);
-@@ -547,6 +560,51 @@ public final class CommandBridge {
+@@ -547,6 +585,51 @@ public final class CommandBridge {
          }
      }
  
@@ -529,7 +597,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
      public static String[] tabCompleteRaw(
          String senderUuid,
          String senderName,
-@@ -575,25 +633,45 @@ public final class CommandBridge {
+@@ -575,25 +658,45 @@ public final class CommandBridge {
                      loc = new org.bukkit.Location(world, x, y, z);
                  }
              }
@@ -593,6 +661,21 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329
              }
              if (list == null || list.isEmpty()) {
                  return new String[0];
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EventBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EventBridge.java
+index d5c554ce2fa08d1b0b1ff58347545dd34f8d5398..66a7bbda59ea4c7baacaf71daba4534bda33b2b9 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EventBridge.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EventBridge.java
+@@ -218,6 +218,10 @@ public final class EventBridge {
+                 );
+             }
+         }
++        if (event instanceof org.bukkit.event.server.PluginDisableEvent disableEvent
++            && disableEvent.getPlugin() != null) {
++            CommandBridge.onPluginDisabled(disableEvent.getPlugin().getName());
++        }
+     }
+ 
+     public static class RegisterEventAdvice {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/GeneratorBridge.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..89d8e280b3db283768758e0f6cdfed58af6fdd06
@@ -1609,6 +1692,39 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735f
      private record PumpkinWorldInfo(UUID uuid, GetWorldInfoResponse res) {}
  
      public static void createShadowOverworld(DedicatedServer server) {
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
+index 143c6b4d387ef825b10763f1818843807cd2331c..e60676399fee3d1acf888199fceef5aa6490fca2 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
+@@ -15,7 +15,7 @@ import org.bukkit.craftbukkit.scheduler.CraftScheduler;
+ public final class SchedulerBridge {
+ 
+     private static final Logger LOGGER = Logger.getLogger("PatchBukkit");
+-    private static java.util.concurrent.ScheduledExecutorService fallbackTicker;
++    private static volatile java.util.concurrent.ScheduledExecutorService fallbackTicker;
+     private static volatile boolean inPluginBootstrap = false;
+     private static final java.util.concurrent.atomic.AtomicLong HEARTBEAT_COUNT = new java.util.concurrent.atomic.AtomicLong(0);
+     private static final java.lang.reflect.Field TICK_COUNT_FIELD = resolveTickCountField();
+@@ -28,7 +28,8 @@ public final class SchedulerBridge {
+             java.lang.reflect.Field f = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+             f.setAccessible(true);
+             return f;
+-        } catch (Throwable ignored) {
++        } catch (Throwable t) {
++            LOGGER.log(Level.WARNING, "[PatchBukkit] Reflective access to MinecraftServer.tickCount failed; the scheduler heartbeat will not advance the server tick count", t);
+             return null;
+         }
+     }
+@@ -38,7 +39,8 @@ public final class SchedulerBridge {
+             java.lang.reflect.Method m = net.minecraft.util.thread.BlockableEventLoop.class.getDeclaredMethod("runAllTasks");
+             m.setAccessible(true);
+             return m;
+-        } catch (Throwable ignored) {
++        } catch (Throwable t) {
++            LOGGER.log(Level.WARNING, "[PatchBukkit] Reflective access to BlockableEventLoop.runAllTasks failed; queued server tasks will only run via the process queue drain", t);
+             return null;
+         }
+     }
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..1960d44c86630988b55445f1022d98ff6ee6eb20
@@ -1875,11 +1991,87 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514
              if (nbt == null) return;
              ByteArrayOutputStream baos = new ByteArrayOutputStream();
              try (DataOutputStream dos = new DataOutputStream(baos)) {
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java b/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java
+index 416829123a19f0ec9cd6adafc2e0da7076acd4ad..4b3a3f87968cbacb1b3f85d319f61b83c252e005 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java
+@@ -47,6 +47,13 @@ public final class NativeFastPathFfi {
+     private static volatile MethodHandle loadChunkHandle;
+     private static volatile MethodHandle isChunkGeneratedHandle;
+ 
++    /**
++     * Set only after every downcall handle above has been created. Bridges gate their
++     * fast paths on {@link #isInitialized()}, so a half-completed {@link #init} (for
++     * example after a failure midway through handle creation) must never look ready.
++     */
++    private static volatile boolean initialized;
++
+     private NativeFastPathFfi() {}
+ 
+     public static void init(
+@@ -62,6 +69,7 @@ public final class NativeFastPathFfi {
+         long isChunkGeneratedAddr
+     ) {
+         try {
++            initialized = false;
+             getBlockStateIdHandle = LINKER.downcallHandle(
+                 MemorySegment.ofAddress(getBlockStateIdAddr),
+                 FunctionDescriptor.of(
+@@ -207,14 +215,38 @@ public final class NativeFastPathFfi {
+                     heartbeatUpcallStub.address()
+                 );
+             }
++            // Volatile write last: publishes all handle writes above to readers that
++            // observe initialized == true.
++            initialized = true;
+         } catch (Throwable t) {
++            // Do not leave a partially-initialized bridge behind: callers gate on
++            // isInitialized(), so clear every handle before reporting the failure.
++            initialized = false;
++            getBlockStateIdHandle = null;
++            setBlockStateIdHandle = null;
++            teleportEntityHandle = null;
++            setEntityVelocityHandle = null;
++            setPacketInterceptionHandle = null;
++            syncEntityStateHandle = null;
++            sendRawPacketHandle = null;
++            loadChunkHandle = null;
++            isChunkGeneratedHandle = null;
+             System.err.println("[PatchBukkit FastFFI] Failed init: " + t.getMessage());
+             t.printStackTrace();
+         }
+     }
+ 
+     public static boolean isInitialized() {
+-        return getBlockStateIdHandle != null;
++        return initialized
++            && getBlockStateIdHandle != null
++            && setBlockStateIdHandle != null
++            && teleportEntityHandle != null
++            && setEntityVelocityHandle != null
++            && setPacketInterceptionHandle != null
++            && syncEntityStateHandle != null
++            && sendRawPacketHandle != null
++            && loadChunkHandle != null
++            && isChunkGeneratedHandle != null;
+     }
+ 
+     /**
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
-index 38ca541c0f6eef25cac33fd2650206455a184bd9..414d1c4e1dcf7eb86042f30629c9f48a397e6e54 100644
+index 38ca541c0f6eef25cac33fd2650206455a184bd9..e106d3c90d79b3bea8ac6032a5399df2ed782342 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
-@@ -1212,8 +1212,9 @@ public class PatchBukkitEventFactory {
+@@ -146,6 +146,9 @@ public class PatchBukkitEventFactory {
+         } finally {
+             if (unhide != null) unhide.run();
+         }
++        if (event instanceof org.bukkit.event.server.PluginDisableEvent pde && pde.getPlugin() != null) {
++            org.patchbukkit.bootstrap.CommandBridge.onPluginDisabled(pde.getPlugin().getName());
++        }
+         if (event instanceof org.bukkit.event.player.PlayerQuitEvent pqe) {
+             org.patchbukkit.network.VirtualChannelManager.getInstance().removePlayer(pqe.getPlayer().getUniqueId());
+         } else if (event instanceof org.bukkit.event.player.PlayerLoginEvent
+@@ -1212,8 +1215,9 @@ public class PatchBukkitEventFactory {
                  yield new org.bukkit.event.player.PlayerChangedWorldEvent(player, fromWorld != null ? fromWorld : defaultWorld());
              }
              case PLAYER_CHANNEL -> {
@@ -1891,7 +2083,22 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..414d1c4e1dcf7eb86042f30629c9f48a
              }
              case PLAYER_CHAT -> {
                  var ev = event.getPlayerChat();
-@@ -1467,7 +1468,8 @@ public class PatchBukkitEventFactory {
+@@ -1231,10 +1235,10 @@ public class PatchBukkitEventFactory {
+                 var ev = event.getPlayerCommandSend();
+                 Player player = ev.hasPlayerUuid() ? getPlayer(ev.getPlayerUuid().getValue()) : null;
+                 if (player == null) yield null;
+-                // Pumpkin strips exactly one leading slash; always prepend "/" so double-slash
+-                // commands like //wand (arriving as "/wand") remain "//wand".
+-                String msg = "/" + ev.getCommand();
+-                yield new org.bukkit.event.player.PlayerCommandPreprocessEvent(player, msg);
++                // Paper's command-suggestion filter event: the command list is
++                // mutable; plugins may add/remove entries before it reaches the client.
++                yield new org.bukkit.event.player.PlayerCommandSendEvent(
++                        player, new java.util.LinkedHashSet<>(ev.getCommandsList()));
+             }
+             case PLAYER_CUSTOM_PAYLOAD -> {
+                 var ev = event.getPlayerCustomPayload();
+@@ -1467,7 +1471,8 @@ public class PatchBukkitEventFactory {
                          cp.addChannel(ev.getChannel());
                      } catch (Throwable ignored) {}
                  }
@@ -1901,7 +2108,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..414d1c4e1dcf7eb86042f30629c9f48a
              }
              case PLAYER_RESOURCE_PACK_STATUS -> {
                  var ev = event.getPlayerResourcePackStatus();
-@@ -1562,7 +1564,8 @@ public class PatchBukkitEventFactory {
+@@ -1562,7 +1567,8 @@ public class PatchBukkitEventFactory {
                          cp.removeChannel(ev.getChannel());
                      } catch (Throwable ignored) {}
                  }
@@ -1911,7 +2118,20 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..414d1c4e1dcf7eb86042f30629c9f48a
              }
              case PLAYER_VELOCITY -> {
                  var ev = event.getPlayerVelocity();
-@@ -3024,7 +3027,7 @@ public class PatchBukkitEventFactory {
+@@ -2335,6 +2341,12 @@ public class PatchBukkitEventFactory {
+                             .setCommand(pcpe.getMessage())
+                     )
+                 );
++                case org.bukkit.event.player.PlayerCommandSendEvent pcse -> resp.setData(
++                    Event.newBuilder().setPlayerCommandSend(
++                        PlayerCommandSendEvent.newBuilder()
++                            .addAllCommands(pcse.getCommands())
++                    )
++                );
+                 case org.bukkit.event.server.ServerCommandEvent sce -> resp.setData(
+                     Event.newBuilder().setServerCommand(
+                         ServerCommandEvent.newBuilder()
+@@ -3024,7 +3036,7 @@ public class PatchBukkitEventFactory {
              int protocolVersion,
              org.bukkit.util.CachedServerIcon favicon
          ) {
@@ -1959,7 +2179,7 @@ index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..91735cffb57f8b0fe22d83043f05311e
                                      buf.getBytes(buf.readerIndex(), bytes);
                                      patchbukkit.bridge.NativeBridgeFfi.sendRawPacket(
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
-index 2292831fa7e46b7fac2657f24d6e543ce57877b2..bf144f3c5132510f674b8febd65e8ca64e3d1052 100644
+index 2292831fa7e46b7fac2657f24d6e543ce57877b2..707fffa7dd75b3b0b3417f75f284c91bc9877327 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 @@ -37,7 +37,8 @@ public final class VirtualChannelManager {
@@ -2032,7 +2252,26 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..bf144f3c5132510f674b8febd65e8ca6
      }
  
      public static void updatePlayerEntityId(
-@@ -563,6 +584,11 @@ public final class VirtualChannelManager {
+@@ -547,8 +568,16 @@ public final class VirtualChannelManager {
+      */
+     public void tickChannels() {
+         for (PatchBukkitVirtualChannel ch : channels.values()) {
+-            if (ch != null && ch.isActive()) {
+-                ch.drainPendingTasks();
++            try {
++                if (ch != null && ch.isActive()) {
++                    ch.drainPendingTasks();
++                }
++            } catch (Throwable t) {
++                // One misbehaving channel must not starve task draining for every other
++                // player on this tick. drainPendingTasks already swallows and logs its
++                // own failures at FINE; this guards the loop itself.
++                LOGGER.log(java.util.logging.Level.FINE,
++                    "[VirtualChannelManager] Exception draining tasks for a virtual channel", t);
+             }
+         }
+     }
+@@ -563,6 +592,11 @@ public final class VirtualChannelManager {
              net.minecraft.network.ProtocolInfo<net.minecraft.network.protocol.game.ClientGamePacketListener> outboundProtocol,
              net.minecraft.network.Connection connection
      ) {
@@ -2044,7 +2283,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..bf144f3c5132510f674b8febd65e8ca6
          try {
              net.minecraft.server.network.ServerConnectionListener scl = dedicatedServer.getConnection();
              if (scl != null) {
-@@ -643,7 +669,7 @@ public final class VirtualChannelManager {
+@@ -643,7 +677,7 @@ public final class VirtualChannelManager {
              if (channel.pipeline().get("encoder") != null) {
                  channel.pipeline().replace("encoder", "encoder", new net.minecraft.network.PacketEncoder<>(outboundProtocol));
              }
@@ -2484,6 +2723,21 @@ index 20375f89ffa934bc3d7644eafead7b76649adf21..75fb1bba1be2e93a23b06acb54f1be58
    rpc SpawnParticle(patchbukkit.world.SpawnParticleRequest) returns (google.protobuf.Empty);
    rpc GetWorlds(patchbukkit.common.EmptyRequest) returns (patchbukkit.world.GetWorldsResponse);
    rpc GetWorldBorder(patchbukkit.world.GetWorldBorderRequest) returns (patchbukkit.world.WorldBorderData);
+diff --git a/proto/patchbukkit/events/player_events.proto b/proto/patchbukkit/events/player_events.proto
+index 133187c2b9ab13d97f97dbad8f5e280e25728b42..f2b657bf3265695b6086fd719049a2e9f558506d 100644
+--- a/proto/patchbukkit/events/player_events.proto
++++ b/proto/patchbukkit/events/player_events.proto
+@@ -162,7 +162,10 @@ message PlayerCommandPreprocessEvent {
+ 
+ message PlayerCommandSendEvent {
+   patchbukkit.common.UUID player_uuid = 1;
++  // Legacy single-command field, unused since the event carries the full
++  // command-suggestion list below (Paper PlayerCommandSendEvent semantics).
+   string command = 2;
++  repeated string commands = 3;
+ }
+ 
+ message PlayerCustomPayloadEvent {
 diff --git a/proto/patchbukkit/world.proto b/proto/patchbukkit/world.proto
 index 6f3dede3a226afc68d0f13b428e9756eb92c74ac..78a3af262c7d72f7ae193b7faba5351b4c2dec5b 100644
 --- a/proto/patchbukkit/world.proto
@@ -4646,7 +4900,7 @@ index cf994c00a74d56bb2b3ac0cc257f09c03abdfb80..52f2f0f638663bfb64e14064dbb5f3bc
 +    }
 +}
 diff --git a/rust/src/events/handler.rs b/rust/src/events/handler.rs
-index 039a58d658274c77615e2f4261440ce5c6b6d9d5..ca3464124d7c362fb302a8c3d48313840dd547cd 100644
+index 039a58d658274c77615e2f4261440ce5c6b6d9d5..a31bedc5b64047e3bf499e95bab10a48dc72faca 100644
 --- a/rust/src/events/handler.rs
 +++ b/rust/src/events/handler.rs
 @@ -1841,7 +1841,7 @@ pub fn handle_wit_event(event_id: u32, server: &WitServer, event: &WitEvent) {
@@ -4694,8 +4948,45 @@ index 039a58d658274c77615e2f4261440ce5c6b6d9d5..ca3464124d7c362fb302a8c3d4831384
              }
          }
          WitEventType::EntityDropItem => {
+@@ -4364,9 +4364,6 @@ pub fn handle_wit_event(event_id: u32, server: &WitServer, event: &WitEvent) {
+                         Data::PlayerCommandPreprocess(ev) if !ev.command.is_empty() => {
+                             data.command = ev.command;
+                         }
+-                        Data::PlayerCommandSend(ev) if !ev.command.is_empty() => {
+-                            data.command = ev.command;
+-                        }
+                         _ => {}
+                     }
+                 }
+@@ -4375,6 +4372,26 @@ pub fn handle_wit_event(event_id: u32, server: &WitServer, event: &WitEvent) {
+                 let _ = event.set_player_command_preprocess(data);
+             }
+         }
++        WitEventType::PlayerCommandSend => {
++            let Ok(mut data) = event.get_player_command_send() else {
++                return;
++            };
++            let proto_data = Data::PlayerCommandSend(PlayerCommandSendEvent {
++                player_uuid: wit_player_proto_uuid(&data.player),
++                command: String::new(),
++                commands: data.commands.clone(),
++            });
++            if let Some(resp) = dispatch_event(proto_data, Some(&data.player)) {
++                if let Some(ev_data) = resp.data.and_then(|d| d.data) {
++                    if let Data::PlayerCommandSend(ev) = ev_data {
++                        data.commands = ev.commands;
++                    }
++                }
++            }
++            if blocking {
++                let _ = event.set_player_command_send(data);
++            }
++        }
+         WitEventType::PlayerEditBook => {
+             let Ok(mut data) = event.get_player_edit_book() else {
+                 return;
 diff --git a/rust/src/java/jvm/worker.rs b/rust/src/java/jvm/worker.rs
-index 2ceb8c01874414e3caa435cda7800b17964d1fe0..be598be80c11560afbffa2b5924422916dc30898 100644
+index 2ceb8c01874414e3caa435cda7800b17964d1fe0..7421a4b4c0c0dfe2f8538cd1ed3d54d981cff281 100644
 --- a/rust/src/java/jvm/worker.rs
 +++ b/rust/src/java/jvm/worker.rs
 @@ -302,6 +302,35 @@ pub fn fire_event_direct(payload: JvmEventPayload, plugin: String) -> Option<Fir
@@ -4734,7 +5025,28 @@ index 2ceb8c01874414e3caa435cda7800b17964d1fe0..be598be80c11560afbffa2b592442291
  /// Dispatches `ServerTickStartEvent` on Pumpkin's ticker thread without deadlocking when another
  /// thread currently holds `PRIMARY_LOCK` (e.g. a synchronous command awaiting an async scheduled task).
  ///
-@@ -625,7 +654,10 @@ impl JvmWorker {
+@@ -448,14 +477,17 @@ impl JvmWorker {
+                     config,
+                 } => {
+                     let _guard = PRIMARY_LOCK.lock();
+-                    init_callback_context(
++                    if let Err(e) = init_callback_context(
+                         context.clone(),
+                         server,
+                         runtime_handle,
+                         command_tx,
+                         config.clone(),
+-                    )
+-                    .unwrap();
++                    ) {
++                        tracing::warn!(
++                            "Callback context was already initialized; keeping the existing context: {e}"
++                        );
++                    }
+                     self.context = Some(context);
+                     let result = self.initialize_jvm(
+                         &jassets_path,
+@@ -625,7 +657,10 @@ impl JvmWorker {
              .option("--add-opens=java.base/java.lang.reflect=ALL-UNNAMED")
              .option("--add-opens=java.base/jdk.internal.vm=ALL-UNNAMED")
              .option("--add-opens=java.management/sun.management=ALL-UNNAMED")
@@ -5238,11 +5550,69 @@ index d736257b23c21d2ceb54006c69efed2919573fc3..df142c9cc72a6e22fdcc874abc407dd2
          assert!(cp[1].ends_with("a.jar"));
          assert!(cp[2].ends_with("b.jar"));
      }
+diff --git a/rust/src/java/resources.rs b/rust/src/java/resources.rs
+index ee3a39791055db472397e86b06da6a07047eafa1..b475e2f86e791a1f9ecfbdb34afa570431c2c974 100644
+--- a/rust/src/java/resources.rs
++++ b/rust/src/java/resources.rs
+@@ -51,7 +51,13 @@ fn cleanup_stale_files(resources_folder: &Path) {
+ pub fn sync_embedded_resources(resources_folder: &Path) -> Result<()> {
+     for resource_path_str in Resources::iter() {
+         let resource_path = resources_folder.join(resource_path_str.to_string());
+-        let resource = Resources::get(&resource_path_str).unwrap();
++        let Some(resource) = Resources::get(&resource_path_str) else {
++            tracing::warn!(
++                "Embedded resource '{}' was listed but is not present; skipping",
++                resource_path_str
++            );
++            continue;
++        };
+ 
+         if resource_path.exists() {
+             update_resource_if_changed(&resource_path, &resource.data)?;
 diff --git a/rust/src/lib.rs b/rust/src/lib.rs
-index c8d1a56b1ffe59f9c706f857c9b323426d50f5d9..7ba219211a5391b3f8c46f96cc22087d03285677 100644
+index c8d1a56b1ffe59f9c706f857c9b323426d50f5d9..22b8cdb5c8b75bd6eac49454114448a34afc81d7 100644
 --- a/rust/src/lib.rs
 +++ b/rust/src/lib.rs
-@@ -70,6 +70,13 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+@@ -28,14 +28,36 @@ pub const JOIN_GATE_HANDLER_ID: u32 = 1;
+ static PLUGIN_INSTANCE: OnceLock<PatchBukkitPlugin> = OnceLock::new();
+ 
+ pub fn init_plugin_instance() {
+-    let _ = PLUGIN_INSTANCE.get_or_init(PatchBukkitPlugin::new);
++    if let Err(error) = plugin_instance() {
++        tracing::error!("Failed to initialize PatchBukkit plugin instance: {error}");
++    }
++}
++
++/// Returns the shared plugin instance, creating it on first use.
++///
++/// Creation failures (Tokio runtime or JVM worker thread) are reported to the
++/// caller instead of panicking: this runs inside the Pumpkin plugin host, where
++/// a panic across the WIT boundary would abort the whole server.
++fn plugin_instance() -> Result<&'static PatchBukkitPlugin, String> {
++    if let Some(plugin) = PLUGIN_INSTANCE.get() {
++        return Ok(plugin);
++    }
++    let candidate = PatchBukkitPlugin::try_new()?;
++    if let Err(candidate) = PLUGIN_INSTANCE.set(candidate) {
++        // Another thread won the initialization race. Dropping the duplicate
++        // closes its command channel, which lets its JVM worker thread exit.
++        drop(candidate);
++    }
++    PLUGIN_INSTANCE
++        .get()
++        .ok_or_else(|| "PatchBukkit plugin instance was not initialized".to_string())
+ }
+ 
+ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+     wit::init_wit_tracing();
+     tracing::info!("Starting PatchBukkit");
+ 
+-    let plugin = PLUGIN_INSTANCE.get_or_init(PatchBukkitPlugin::new);
++    let plugin = plugin_instance()?;
+     let context = Arc::new(context);
+     let server = Arc::new(context.get_server());
+ 
+@@ -70,6 +92,13 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
  
      // Run JVM initialization and Paper's native plugin bootstrap in a background task
      // on PatchBukkit's dedicated runtime so Pumpkin's main startup is never blocked.
@@ -5256,7 +5626,7 @@ index c8d1a56b1ffe59f9c706f857c9b323426d50f5d9..7ba219211a5391b3f8c46f96cc22087d
      plugin.runtime.spawn(async move {
          tracing::info!("Initializing JVM and loading plugins via Paper in background...");
  
-@@ -95,8 +102,6 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+@@ -95,8 +124,6 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
  
          match rx.await {
              Ok(Ok(())) => {
@@ -5265,7 +5635,7 @@ index c8d1a56b1ffe59f9c706f857c9b323426d50f5d9..7ba219211a5391b3f8c46f96cc22087d
                  use crate::java::native_callbacks::events::register_wit_event;
  
                  // PacketReceivedEvent and PacketSentEvent are registered lazily when Java
-@@ -176,11 +181,13 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+@@ -176,11 +203,13 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
                      }
                  });
  
@@ -5279,7 +5649,7 @@ index c8d1a56b1ffe59f9c706f857c9b323426d50f5d9..7ba219211a5391b3f8c46f96cc22087d
      });
  
      tracing::info!("PatchBukkit loaded successfully");
-@@ -188,10 +195,17 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
+@@ -188,10 +217,17 @@ pub fn on_load_wit(context: WitContext) -> Result<(), String> {
  }
  
  pub fn on_unload_wit(_context: WitContext) -> Result<(), String> {
@@ -5298,7 +5668,7 @@ index c8d1a56b1ffe59f9c706f857c9b323426d50f5d9..7ba219211a5391b3f8c46f96cc22087d
  
      {
          let (tx, rx) = oneshot::channel();
-@@ -219,6 +233,7 @@ pub fn on_unload_wit(_context: WitContext) -> Result<(), String> {
+@@ -219,21 +255,42 @@ pub fn on_unload_wit(_context: WitContext) -> Result<(), String> {
  }
  
  pub struct PatchBukkitPlugin {
@@ -5306,14 +5676,72 @@ index c8d1a56b1ffe59f9c706f857c9b323426d50f5d9..7ba219211a5391b3f8c46f96cc22087d
      pub command_tx: mpsc::Sender<JvmCommand>,
      pub runtime: Arc<tokio::runtime::Runtime>,
  }
-@@ -244,6 +259,7 @@ impl PatchBukkitPlugin {
+ 
+ impl PatchBukkitPlugin {
+-    #[must_use]
+-    pub fn new() -> Self {
+-        let runtime = Arc::new(
+-            tokio::runtime::Builder::new_multi_thread()
+-                .worker_threads(4)
+-                .thread_name("patchbukkit-worker")
+-                .enable_all()
+-                .build()
+-                .expect("Failed to create PatchBukkit Tokio runtime"),
+-        );
++    /// Creates the plugin instance, spawning its Tokio runtime and JVM worker thread.
++    ///
++    /// If the preferred 4-worker runtime cannot be built (for example under thread
++    /// exhaustion), a single-worker runtime is tried before giving up. Any failure is
++    /// returned as an error instead of panicking across the plugin-host boundary.
++    fn try_new() -> Result<Self, String> {
++        let runtime = match tokio::runtime::Builder::new_multi_thread()
++            .worker_threads(4)
++            .thread_name("patchbukkit-worker")
++            .enable_all()
++            .build()
++        {
++            Ok(runtime) => runtime,
++            Err(first_error) => {
++                tracing::warn!(
++                    "Failed to create PatchBukkit Tokio runtime with 4 workers ({first_error}); retrying with 1 worker"
++                );
++                tokio::runtime::Builder::new_multi_thread()
++                    .worker_threads(1)
++                    .thread_name("patchbukkit-worker")
++                    .enable_all()
++                    .build()
++                    .map_err(|second_error| {
++                        format!(
++                            "Failed to create PatchBukkit Tokio runtime: first-attempt error: {first_error}; second-attempt error: {second_error}"
++                        )
++                    })?
++            }
++        };
++        let runtime = Arc::new(runtime);
+ 
+         let (tx, rx) = mpsc::channel(4096);
+ 
+@@ -242,16 +299,11 @@ impl PatchBukkitPlugin {
+             .spawn(move || {
+                 JvmWorker::new(rx).attach_thread();
              })
-             .unwrap();
-         Self {
+-            .unwrap();
+-        Self {
++            .map_err(|error| format!("Failed to spawn PatchBukkit JVM worker thread: {error}"))?;
++        Ok(Self {
 +            startup: std::sync::Mutex::new(None),
              command_tx: tx,
              runtime,
-         }
+-        }
+-    }
+-}
+-
+-impl Default for PatchBukkitPlugin {
+-    fn default() -> Self {
+-        Self::new()
++        })
+     }
+ }
 diff --git a/rust/src/wit.rs b/rust/src/wit.rs
 index 346098cc1a384eee930bea94cf3a0f871efccaf3..82289089b3c5a86ebfe3ae259f34be01268d0004 100644
 --- a/rust/src/wit.rs
