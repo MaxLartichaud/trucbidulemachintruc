@@ -79,7 +79,7 @@ index c83d5a31e2172bf9c4120d86c0e2b7df76f51764..97f8e575a03a40a3809aacb32ef577ca
      duplicatesStrategy = DuplicatesStrategy.EXCLUDE
      manifest {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
-index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd78060450439a24 100644
+index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..a63f50db014e5ceea49154f055590329a9fc3bda 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 @@ -29,7 +29,7 @@ import patchbukkit.command.RegisterCommandRequest;
@@ -105,7 +105,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
              }
          }
      }
-@@ -161,63 +162,71 @@ public final class CommandBridge {
+@@ -161,63 +162,75 @@ public final class CommandBridge {
          String fallbackPrefix,
          Command command
      ) {
@@ -213,9 +213,13 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
 -            || className.startsWith("org.bukkit.craftbukkit.command.")
 -            || className.startsWith("org.bukkit.command.defaults.");
 +        try {
-+            var fallback = HeadlessPaperServer.get().server.getServer().createCommandSourceStack();
-+            if (fallback instanceof net.minecraft.commands.CommandSourceStack mcSource) {
-+                return mcSource;
++            // Only reuse the server console stack for console senders; falling back to it for a
++            // player would silently run their command with the console as executor/sender.
++            if (sender instanceof org.bukkit.command.ConsoleCommandSender) {
++                var fallback = HeadlessPaperServer.get().server.getServer().createCommandSourceStack();
++                if (fallback instanceof net.minecraft.commands.CommandSourceStack mcSource) {
++                    return mcSource;
++                }
 +            }
 +        } catch (Throwable ignored) {
 +        }
@@ -223,7 +227,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
      }
  
      public static void captureVanillaCommands(net.minecraft.server.dedicated.DedicatedServer server) {
-@@ -225,16 +234,17 @@ public final class CommandBridge {
+@@ -225,16 +238,17 @@ public final class CommandBridge {
          CraftServer craftServer = server.server;
          try {
              for (Map.Entry<String, Command> entry : craftServer.getCommandMap().getKnownCommands().entrySet()) {
@@ -244,7 +248,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
                          VANILLA_COMMANDS.add(lit.getLiteral().trim().toLowerCase(java.util.Locale.ROOT));
                      }
                  }
-@@ -246,12 +256,22 @@ public final class CommandBridge {
+@@ -246,12 +260,22 @@ public final class CommandBridge {
          PluginMeta pluginMeta,
          String label,
          String description,
@@ -270,7 +274,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
      }
  
      public static void onBukkitCommandRegistered(String label, String fallbackPrefix, Command command) {
-@@ -268,59 +288,74 @@ public final class CommandBridge {
+@@ -268,59 +292,74 @@ public final class CommandBridge {
                  }
              }
          }
@@ -379,7 +383,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
      private static volatile int lastKnownCommandCount = -1;
  
      public static void checkAndSyncIfNeeded() {
-@@ -351,33 +386,19 @@ public final class CommandBridge {
+@@ -351,33 +390,19 @@ public final class CommandBridge {
              String key = entry.getKey();
              if (key == null) continue;
              String cleanKey = key.trim().toLowerCase(java.util.Locale.ROOT);
@@ -418,7 +422,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
                      }
                  }
              }
-@@ -385,24 +406,8 @@ public final class CommandBridge {
+@@ -385,24 +410,8 @@ public final class CommandBridge {
              LOGGER.log(Level.FINE, "PaperCommands dispatcher not available for sync", t);
          }
  
@@ -445,7 +449,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
      }
  
      private static org.bukkit.command.CommandSender resolveSender(
-@@ -505,11 +510,13 @@ public final class CommandBridge {
+@@ -505,11 +514,13 @@ public final class CommandBridge {
                          LOGGER.info("[PatchBukkit] ServerCommandEvent was cancelled (handled by plugin) for: " + commandLabel(cmdWithoutSlash));
                          return true;
                      }
@@ -464,7 +468,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
                      }
                  } catch (Throwable t) {
                      LOGGER.log(Level.WARNING, "[PatchBukkit] Error firing ServerCommandEvent for: " + commandLabel(cmdWithoutSlash), redacted(t));
-@@ -518,6 +525,8 @@ public final class CommandBridge {
+@@ -518,6 +529,8 @@ public final class CommandBridge {
  
              if (HeadlessPaperServer.isBooted()) {
                  try {
@@ -473,7 +477,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
                      boolean handled = HeadlessPaperServer.get().server.dispatchCommand(sender, cmdWithoutSlash);
                      LOGGER.info("[PatchBukkit] dispatchCommand('" + commandLabel(cmdWithoutSlash) + "') sender=" + sender.getName()
                          + " (" + sender.getClass().getSimpleName() + ") -> " + handled);
-@@ -547,6 +556,51 @@ public final class CommandBridge {
+@@ -547,6 +560,51 @@ public final class CommandBridge {
          }
      }
  
@@ -525,7 +529,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..0ebf0ee449bab98f1b607ff1cd780604
      public static String[] tabCompleteRaw(
          String senderUuid,
          String senderName,
-@@ -575,25 +629,45 @@ public final class CommandBridge {
+@@ -575,25 +633,45 @@ public final class CommandBridge {
                      loc = new org.bukkit.Location(world, x, y, z);
                  }
              }
@@ -1289,7 +1293,7 @@ index 0000000000000000000000000000000000000000..89d8e280b3db283768758e0f6cdfed58
 +    }
 +}
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
-index 51f7b4f1afcf91abafebf276db88fa342a722dc0..71e660c8aea97416fb7f761491eebf5f557ad82f 100644
+index 51f7b4f1afcf91abafebf276db88fa342a722dc0..3e0d394ddf2c876c273bae9f266afd4da9641d0b 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
 @@ -55,7 +55,7 @@ import org.bukkit.craftbukkit.CraftServer;
@@ -1301,7 +1305,27 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..71e660c8aea97416fb7f761491eebf5f
   * usercache.json, the shadow level folder) live under the given root directory, so
   * nothing is written into the Pumpkin server root.
   *
-@@ -302,6 +302,9 @@ public final class HeadlessPaperServer {
+@@ -126,6 +126,19 @@ public final class HeadlessPaperServer {
+                 .method(ElementMatchers.named("isTickThread"))
+                 .intercept(MethodDelegation.to(TickThreadInterceptor.class))
+         );
++        // Packet handlers call PacketUtils.ensureRunningOnSameThread, which asks the server's
++        // PacketProcessor whether this is the thread Paper booted on. PatchBukkit's primary
++        // thread is its JVM worker instead, so without this every packet handled there (such as
++        // the container close CraftPlayer.openInventory sends when another inventory is open) is
++        // requeued, and processQueuedPackets keeps handling and requeueing it forever.
++        // Paper's own MinecraftServer.isSameThread() answers with TickThread.isTickThread().
++        BridgePatcher.register(
++            net.minecraft.network.PacketProcessor.class,
++            "HeadlessPaperServer",
++            builder -> builder
++                .method(ElementMatchers.named("isSameThread"))
++                .intercept(MethodDelegation.to(TickThreadInterceptor.class))
++        );
+     }
+ 
+     private static boolean isInternalHostVmArg(String arg) {
+@@ -302,6 +315,9 @@ public final class HeadlessPaperServer {
          setMainThread(Thread.currentThread());
          patchTickThread();
          WorldBridge.patch();
@@ -1311,7 +1335,7 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..71e660c8aea97416fb7f761491eebf5f
          EntityBridge.patch();
          PlayerBridge.patch();
          InventoryBridge.patch();
-@@ -309,6 +312,7 @@ public final class HeadlessPaperServer {
+@@ -309,6 +325,7 @@ public final class HeadlessPaperServer {
          EventBridge.patch();
          CommandBridge.patch();
          BridgePatcher.applyAll();
@@ -1319,7 +1343,7 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..71e660c8aea97416fb7f761491eebf5f
          sanitizeRuntimeEnvironment();
          root = root.toAbsolutePath();
          pluginsDir = pluginsDir.toAbsolutePath();
-@@ -331,6 +335,7 @@ public final class HeadlessPaperServer {
+@@ -331,6 +348,7 @@ public final class HeadlessPaperServer {
          org.bukkit.craftbukkit.Main.useConsole = false;
          org.bukkit.craftbukkit.Main.useJline = false;
          SharedConstants.tryDetectVersion();
@@ -1327,7 +1351,7 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..71e660c8aea97416fb7f761491eebf5f
          PluginInitializerManager.load(options);
          Bootstrap.bootStrap();
          Bootstrap.validate();
-@@ -341,7 +346,7 @@ public final class HeadlessPaperServer {
+@@ -341,7 +359,7 @@ public final class HeadlessPaperServer {
  
          File universe = (File) options.valueOf("world-dir");
          Services services = Services.create(
@@ -1766,6 +1790,20 @@ index e42bd42baf2786ecfb284f5b97231587737a72fa..3fb047998bb90eac3bcb916b89121973
          }
      }
  
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/TickThreadInterceptor.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/TickThreadInterceptor.java
+index 4eb21d09d814358fd57d1ca5c1b74c0366f25fc4..8e308fe3262d2ef97b32c8775e32434ad9cabb5c 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/TickThreadInterceptor.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/TickThreadInterceptor.java
+@@ -1,7 +1,8 @@
+ package org.patchbukkit.bootstrap;
+ 
+ /**
+- * ByteBuddy method delegation interceptor for {@code ca.spottedleaf.moonrise.common.util.TickThread#isTickThread()}.
++ * ByteBuddy method delegation interceptor for {@code ca.spottedleaf.moonrise.common.util.TickThread#isTickThread()}
++ * and {@code net.minecraft.network.PacketProcessor#isSameThread()}.
+  *
+  * <p>Allows PatchBukkit's worker thread and test execution threads to be recognized as
+  * valid primary tick threads by Paper's main-thread assertions.
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
 index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514985e2fac 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
@@ -2016,10 +2054,10 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..bf144f3c5132510f674b8febd65e8ca6
              }
  
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
-index 4578528d439c9a4e642655d7553ceb636a28febd..e2635b0ccd3b7a28a33167db85c95a91ced08aa7 100644
+index 4578528d439c9a4e642655d7553ceb636a28febd..bd4d8c2ab37b093eb294c529817630f6d9f1bb99 100644
 --- a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 +++ b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
-@@ -191,15 +191,15 @@ public class HeadlessPaperServerTest {
+@@ -191,15 +191,46 @@ public class HeadlessPaperServerTest {
          assertSame(server.server, bukkitServerAfterBoot, "CraftServer registers itself with Bukkit");
          assertSame(server, server.server.getServer());
          assertNotNull(server.getPlayerList());
@@ -2031,6 +2069,37 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..e2635b0ccd3b7a28a33167db85c95a91
 +        assertEquals("26.4.1", Bukkit.getMinecraftVersion());
 +        assertEquals("26.4.1", server.getServerVersion());
 +        assertTrue(Bukkit.getVersion().contains("26.4.1"), "Version string must contain 26.4.1");
++    }
++
++    @Test
++    void packetProcessorTreatsPatchBukkitPrimaryThreadAsSameThread() throws Exception {
++        // Packet handlers run inline only when PacketProcessor.isSameThread() holds; otherwise
++        // they requeue themselves. On PatchBukkit's primary thread (not the thread Paper booted
++        // on) a requeued packet would be requeued again by processQueuedPackets, forever.
++        boolean[] result = new boolean[2];
++        Thread previousMain = HeadlessPaperServer.getMainThread();
++        Thread thread = new Thread(() -> {
++            Boolean prev = HeadlessPaperServer.enterPrimaryThread();
++            try {
++                result[0] = server.packetProcessor().isSameThread();
++            } finally {
++                HeadlessPaperServer.restoreThreadState(prev);
++            }
++            prev = HeadlessPaperServer.enterAsyncThread();
++            try {
++                result[1] = server.packetProcessor().isSameThread();
++            } finally {
++                HeadlessPaperServer.restoreThreadState(prev);
++            }
++        }, "PatchBukkit-test-primary");
++        try {
++            thread.start();
++            thread.join();
++        } finally {
++            HeadlessPaperServer.setMainThread(previousMain);
++        }
++        assertTrue(result[0], "PatchBukkit's primary thread must count as the packet processor's thread");
++        assertFalse(result[1], "An async thread must not count as the packet processor's thread");
      }
  
      @Test
@@ -2040,7 +2109,7 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..e2635b0ccd3b7a28a33167db85c95a91
              assertTrue(Files.exists(root.resolve(file)), file + " should be created under the PatchBukkit root");
          }
      }
-@@ -240,6 +240,19 @@ public class HeadlessPaperServerTest {
+@@ -240,6 +271,19 @@ public class HeadlessPaperServerTest {
  
          ClientboundSystemChatPacket decoded = ClientboundSystemChatPacket.STREAM_CODEC.decode(buf);
          assertEquals("hi", decoded.content().getString());
@@ -2060,7 +2129,7 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..e2635b0ccd3b7a28a33167db85c95a91
      }
  
      @Test
-@@ -251,6 +264,42 @@ public class HeadlessPaperServerTest {
+@@ -251,6 +295,42 @@ public class HeadlessPaperServerTest {
          assertNotNull(org.bukkit.damage.DamageType.ARROW);
      }
  
@@ -2103,7 +2172,7 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..e2635b0ccd3b7a28a33167db85c95a91
      @Test
      void shadowOverworldIsLoaded() {
          assertNotNull(server.getLevel(net.minecraft.world.level.Level.OVERWORLD), "Shadow overworld must exist in MinecraftServer");
-@@ -466,6 +515,121 @@ public class HeadlessPaperServerTest {
+@@ -466,6 +546,121 @@ public class HeadlessPaperServerTest {
          assertEquals("candidate1", completions[0]);
      }
  
