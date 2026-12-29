@@ -3586,7 +3586,7 @@ index 4eb21d09d814358fd57d1ca5c1b74c0366f25fc4..8e308fe3262d2ef97b32c8775e32434a
   * <p>Allows PatchBukkit's worker thread and test execution threads to be recognized as
   * valid primary tick threads by Paper's main-thread assertions.
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
-index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a63e49b846 100644
+index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..ee511f41efb2b4ec22d7d272d292c644b4992a93 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
 @@ -475,7 +475,7 @@ public final class WorldBridge {
@@ -3598,7 +3598,24 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
  
          return Blocks.AIR.defaultBlockState();
      }
-@@ -539,7 +539,9 @@ public final class WorldBridge {
+@@ -494,7 +494,7 @@ public final class WorldBridge {
+             if (NativeFastPathFfi.isInitialized()) {
+                 Integer cachedId = PUMPKIN_ID_BY_STATE.get(state);
+                 if (cachedId != null) {
+-                    return NativeFastPathFfi.setBlockStateId(uuid, pos.getX(), pos.getY(), pos.getZ(), cachedId, applyPhysics);
++                    return NativeFastPathFfi.setBlockStateId(uuid, pos.getX(), pos.getY(), pos.getZ(), cachedId, flags);
+                 }
+             }
+ 
+@@ -506,6 +506,7 @@ public final class WorldBridge {
+                 .setZ(pos.getZ())
+                 .setBlockState(blockStateStr)
+                 .setApplyPhysics(applyPhysics)
++                .setNmsFlags(flags)
+                 .build();
+             NativeBridgeFfi.setBlockData(req);
+ 
+@@ -539,7 +540,9 @@ public final class WorldBridge {
  
      private static LevelChunk newChunk(ServerLevel level, int x, int z) {
          Holder<Biome> voidBiome = level.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.THE_VOID);
@@ -3609,7 +3626,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
      }
  
      public static final class LevelInterceptor {
-@@ -753,11 +755,11 @@ public final class WorldBridge {
+@@ -753,11 +756,11 @@ public final class WorldBridge {
              long msb = uid != null ? uid.getMostSignificantBits() : 0;
              long lsb = uid != null ? uid.getLeastSignificantBits() : 0;
  
@@ -3626,7 +3643,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
                  org.bukkit.Chunk chunk = world.getChunkAt(x, z);
                  if (cb != null) {
                      try {
-@@ -766,7 +768,17 @@ public final class WorldBridge {
+@@ -766,7 +769,17 @@ public final class WorldBridge {
                          LOGGER.log(java.util.logging.Level.WARNING, "Error in getChunkAtAsync callback", t);
                      }
                  }
@@ -3645,7 +3662,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
          }
  
          @RuntimeType
-@@ -783,6 +795,25 @@ public final class WorldBridge {
+@@ -783,6 +796,25 @@ public final class WorldBridge {
              long msb = uid != null ? uid.getMostSignificantBits() : 0;
              long lsb = uid != null ? uid.getLeastSignificantBits() : 0;
  
@@ -3671,7 +3688,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              java.util.concurrent.CompletableFuture.runAsync(() -> {
                  if (NativeFastPathFfi.isInitialized()) {
                      for (int x = minX; x <= maxX; x++) {
-@@ -791,7 +822,7 @@ public final class WorldBridge {
+@@ -791,7 +823,7 @@ public final class WorldBridge {
                          }
                      }
                  }
@@ -3680,7 +3697,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
                  if (cb != null) {
                      try {
                          cb.run();
-@@ -799,7 +830,30 @@ public final class WorldBridge {
+@@ -799,7 +831,30 @@ public final class WorldBridge {
                          LOGGER.log(java.util.logging.Level.WARNING, "Error in getChunksAtAsync callback", t);
                      }
                  }
@@ -3712,7 +3729,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
          }
  
          @RuntimeType
-@@ -896,7 +950,15 @@ public final class WorldBridge {
+@@ -896,7 +951,15 @@ public final class WorldBridge {
              @Argument(0) int x,
              @Argument(1) int z
          ) {
@@ -3729,7 +3746,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
          }
  
          @RuntimeType
-@@ -1024,7 +1086,7 @@ public final class WorldBridge {
+@@ -1024,7 +1087,7 @@ public final class WorldBridge {
                  if (org.bukkit.Bukkit.getServer() != null) {
                      return org.bukkit.Bukkit.getServer().getViewDistance();
                  }
@@ -3738,7 +3755,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              return 10;
          }
  
-@@ -1044,7 +1106,7 @@ public final class WorldBridge {
+@@ -1044,7 +1107,7 @@ public final class WorldBridge {
                  if (org.bukkit.Bukkit.getServer() != null) {
                      return org.bukkit.Bukkit.getServer().getSimulationDistance();
                  }
@@ -3747,7 +3764,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              return 10;
          }
  
-@@ -1193,7 +1255,7 @@ public final class WorldBridge {
+@@ -1193,7 +1256,7 @@ public final class WorldBridge {
                      }
                      return Collections.unmodifiableCollection(set);
                  }
@@ -3756,7 +3773,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              return Collections.emptySet();
          }
      }
-@@ -1213,8 +1275,7 @@ public final class WorldBridge {
+@@ -1213,8 +1276,7 @@ public final class WorldBridge {
                  world.setThundering(res.getIsThundering());
                  world.setPVP(res.getPvp());
              }
@@ -3766,7 +3783,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1231,8 +1292,7 @@ public final class WorldBridge {
+@@ -1231,8 +1293,7 @@ public final class WorldBridge {
              if (res != null) {
                  return res.getSeed();
              }
@@ -3776,7 +3793,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return fallback;
-@@ -1250,8 +1310,7 @@ public final class WorldBridge {
+@@ -1250,8 +1311,7 @@ public final class WorldBridge {
              if (res != null) {
                  return res.getPvp();
              }
@@ -3786,7 +3803,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return fallback;
-@@ -1269,8 +1328,7 @@ public final class WorldBridge {
+@@ -1269,8 +1329,7 @@ public final class WorldBridge {
              if (res != null && !res.getDifficulty().isEmpty()) {
                  return Difficulty.valueOf(res.getDifficulty().toUpperCase(Locale.ROOT));
              }
@@ -3796,7 +3813,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return fallback;
-@@ -1288,8 +1346,7 @@ public final class WorldBridge {
+@@ -1288,8 +1347,7 @@ public final class WorldBridge {
              if (res != null) {
                  return new Location(world, res.getSpawnX(), res.getSpawnY(), res.getSpawnZ(), res.getSpawnAngle(), 0.0f);
              }
@@ -3806,7 +3823,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return fallback;
-@@ -1306,8 +1363,7 @@ public final class WorldBridge {
+@@ -1306,8 +1364,7 @@ public final class WorldBridge {
                      .setFullTime(world.getFullTime())
                      .build()
              );
@@ -3816,7 +3833,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1326,8 +1382,7 @@ public final class WorldBridge {
+@@ -1326,8 +1383,7 @@ public final class WorldBridge {
                      .setClearWeatherDuration(world.getClearWeatherDuration())
                      .build()
              );
@@ -3826,7 +3843,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1345,8 +1400,7 @@ public final class WorldBridge {
+@@ -1345,8 +1401,7 @@ public final class WorldBridge {
                      .setAngle(angle)
                      .build()
              );
@@ -3836,7 +3853,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1361,8 +1415,7 @@ public final class WorldBridge {
+@@ -1361,8 +1416,7 @@ public final class WorldBridge {
                      .setDifficulty(difficulty.name())
                      .build()
              );
@@ -3846,7 +3863,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1379,8 +1432,7 @@ public final class WorldBridge {
+@@ -1379,8 +1433,7 @@ public final class WorldBridge {
                      .setForced(forced)
                      .build()
              );
@@ -3856,7 +3873,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1394,8 +1446,7 @@ public final class WorldBridge {
+@@ -1394,8 +1447,7 @@ public final class WorldBridge {
                      .setWorldUuid(BridgeUtils.convertUuid(world.getUID()))
                      .build()
              );
@@ -3866,7 +3883,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1503,8 +1554,7 @@ public final class WorldBridge {
+@@ -1503,8 +1555,7 @@ public final class WorldBridge {
                      .setPvp(pvp)
                      .build()
              );
@@ -3876,7 +3893,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1534,8 +1584,7 @@ public final class WorldBridge {
+@@ -1534,8 +1585,7 @@ public final class WorldBridge {
                      .setSeed(seed)
                      .build()
              );
@@ -3886,7 +3903,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1606,8 +1655,7 @@ public final class WorldBridge {
+@@ -1606,8 +1656,7 @@ public final class WorldBridge {
                      .setData(com.google.protobuf.ByteString.copyFrom(encodedData))
                      .build()
              );
@@ -3896,7 +3913,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1635,8 +1683,7 @@ public final class WorldBridge {
+@@ -1635,8 +1684,7 @@ public final class WorldBridge {
                      .setBreakBlocks(breakBlocks)
                      .build()
              );
@@ -3906,7 +3923,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1660,8 +1707,7 @@ public final class WorldBridge {
+@@ -1660,8 +1708,7 @@ public final class WorldBridge {
                      return map.get(rule);
                  }
              }
@@ -3916,7 +3933,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return fallback;
-@@ -1683,7 +1729,7 @@ public final class WorldBridge {
+@@ -1683,7 +1730,7 @@ public final class WorldBridge {
              if (type == Integer.class) {
                  return (T) Integer.valueOf(Integer.parseInt(raw));
              }
@@ -3925,7 +3942,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
          return fallback;
      }
  
-@@ -1698,8 +1744,7 @@ public final class WorldBridge {
+@@ -1698,8 +1745,7 @@ public final class WorldBridge {
                      .setValue(value)
                      .build()
              );
@@ -3935,7 +3952,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1734,8 +1779,7 @@ public final class WorldBridge {
+@@ -1734,8 +1780,7 @@ public final class WorldBridge {
                      }
                  }
              }
@@ -3945,7 +3962,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return fallback;
-@@ -1762,8 +1806,7 @@ public final class WorldBridge {
+@@ -1762,8 +1807,7 @@ public final class WorldBridge {
                          return holderOpt.get();
                      }
                  }
@@ -3955,7 +3972,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
                  SYNCING.set(false);
              }
          }
-@@ -1790,8 +1833,7 @@ public final class WorldBridge {
+@@ -1790,8 +1834,7 @@ public final class WorldBridge {
              if (res != null) {
                  return res.getY();
              }
@@ -3965,7 +3982,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return fallback;
-@@ -1831,8 +1873,7 @@ public final class WorldBridge {
+@@ -1831,8 +1874,7 @@ public final class WorldBridge {
                      default -> (byte) Math.max(blockLight, skyLight);
                  };
              }
@@ -3975,7 +3992,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return fallback;
-@@ -1851,12 +1892,25 @@ public final class WorldBridge {
+@@ -1851,12 +1893,25 @@ public final class WorldBridge {
                      .setEffectOnly(effectOnly)
                      .build()
              );
@@ -4003,7 +4020,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
      public static BlockEntity getBlockEntityFromPumpkin(Level level, BlockPos pos) {
          if (level == null || pos == null || level.getWorld() == null || !NativeFastPathFfi.isInitialized() || SYNCING.get()) {
              return null;
-@@ -1874,13 +1928,13 @@ public final class WorldBridge {
+@@ -1874,13 +1929,13 @@ public final class WorldBridge {
              );
              if (res != null && res.getExists() && !res.getNbt().isEmpty()) {
                  try (DataInputStream dis = new DataInputStream(new ByteArrayInputStream(res.getNbt().toByteArray()))) {
@@ -4019,7 +4036,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              }
              if (state != null && state.getBlock() instanceof EntityBlock entityBlock) {
                  BlockEntity be = entityBlock.newBlockEntity(pos, state);
-@@ -1889,8 +1943,7 @@ public final class WorldBridge {
+@@ -1889,8 +1944,7 @@ public final class WorldBridge {
                      return be;
                  }
              }
@@ -4029,7 +4046,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
          return null;
-@@ -1902,7 +1955,7 @@ public final class WorldBridge {
+@@ -1902,7 +1956,7 @@ public final class WorldBridge {
          if (world == null) return;
          SYNCING.set(true);
          try {
@@ -4038,7 +4055,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              if (nbt == null) return;
              ByteArrayOutputStream baos = new ByteArrayOutputStream();
              try (DataOutputStream dos = new DataOutputStream(baos)) {
-@@ -1918,8 +1971,7 @@ public final class WorldBridge {
+@@ -1918,8 +1972,7 @@ public final class WorldBridge {
                      .setRemove(false)
                      .build()
              );
@@ -4048,7 +4065,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1943,8 +1995,7 @@ public final class WorldBridge {
+@@ -1943,8 +1996,7 @@ public final class WorldBridge {
                  border.setWarningTimeTicks(data.getWarningTime());
                  border.setWarningDistance(data.getWarningBlocks());
              }
@@ -4058,7 +4075,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -1977,8 +2028,7 @@ public final class WorldBridge {
+@@ -1977,8 +2029,7 @@ public final class WorldBridge {
                      .setBorder(data)
                      .build()
              );
@@ -4068,7 +4085,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
              SYNCING.set(false);
          }
      }
-@@ -2229,8 +2279,7 @@ public final class WorldBridge {
+@@ -2229,8 +2280,7 @@ public final class WorldBridge {
                      }
                  }
              }
@@ -4079,7 +4096,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..b0d7097e8c1b535497757f93394919a6
          }
          return fallback;
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java b/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java
-index 416829123a19f0ec9cd6adafc2e0da7076acd4ad..42f099419750d7c7cc0e007a28153e50320e8c25 100644
+index 416829123a19f0ec9cd6adafc2e0da7076acd4ad..6e80342ea25e5e47e71e3040459735a2e012a0a8 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java
 @@ -23,11 +23,11 @@ public final class NativeFastPathFfi {
@@ -4184,6 +4201,24 @@ index 416829123a19f0ec9cd6adafc2e0da7076acd4ad..42f099419750d7c7cc0e007a28153e50
      }
  
      /**
+@@ -239,7 +285,7 @@ public final class NativeFastPathFfi {
+     /**
+      * Sets Pumpkin's u16 block state ID at (x, y, z). Returns true on success.
+      */
+-    public static boolean setBlockStateId(UUID worldUuid, int x, int y, int z, int stateId, boolean applyPhysics) {
++    public static boolean setBlockStateId(UUID worldUuid, int x, int y, int z, int stateId, int nmsFlags) {
+         MethodHandle h = setBlockStateIdHandle;
+         if (h == null || worldUuid == null) return false;
+         try {
+@@ -250,7 +296,7 @@ public final class NativeFastPathFfi {
+                 y,
+                 z,
+                 stateId,
+-                applyPhysics ? 1 : 0
++                nmsFlags
+             );
+             return res != 0;
+         } catch (Throwable t) {
 @@ -350,9 +396,13 @@ public final class NativeFastPathFfi {
              double vz = seg.getAtIndex(ValueLayout.JAVA_DOUBLE, 5);
              float yaw = (float) seg.getAtIndex(ValueLayout.JAVA_DOUBLE, 6);
@@ -5298,7 +5333,7 @@ index 133187c2b9ab13d97f97dbad8f5e280e25728b42..f2b657bf3265695b6086fd719049a2e9
  
  message PlayerCustomPayloadEvent {
 diff --git a/proto/patchbukkit/world.proto b/proto/patchbukkit/world.proto
-index 6f3dede3a226afc68d0f13b428e9756eb92c74ac..78a3af262c7d72f7ae193b7faba5351b4c2dec5b 100644
+index 6f3dede3a226afc68d0f13b428e9756eb92c74ac..d8e3de7644d7c1aa1fc237b5028a5f1f040cf0b9 100644
 --- a/proto/patchbukkit/world.proto
 +++ b/proto/patchbukkit/world.proto
 @@ -9,6 +9,117 @@ import "patchbukkit/itemstack.proto";
@@ -5419,6 +5454,16 @@ index 6f3dede3a226afc68d0f13b428e9756eb92c74ac..78a3af262c7d72f7ae193b7faba5351b
  message GetBlockDataRequest {
    patchbukkit.common.UUID world_uuid = 1;
    int32 x = 2;
+@@ -27,6 +138,9 @@ message SetBlockDataRequest {
+   int32 z = 4;
+   string block_state = 5;
+   bool apply_physics = 6;
++  // Vanilla Block.UPDATE_* flags as Paper passes them to Level.setBlock; when present
++  // they take precedence over apply_physics.
++  optional int32 nms_flags = 7;
+ }
+ 
+ message SpawnParticleRequest {
 diff --git a/rust/Cargo.lock b/rust/Cargo.lock
 index 64c5092309e6fe7dbeea2377e9dfc1ebb7cfc10c..8e27b513895275f43bf880faa51f5fa352f06126 100644
 --- a/rust/Cargo.lock
@@ -7903,19 +7948,29 @@ index d9e9f72e81ad95f732e9bf01c134f70e8020c2e2..0965c314168ee90aa5fcedf2bae242b0
              PlayerUnregisterChannel,
          ],
 diff --git a/rust/src/java/native_callbacks/fast_path.rs b/rust/src/java/native_callbacks/fast_path.rs
-index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339abbdbc273 100644
+index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..5d166ce33aaf61c64dc0c81353ce075bbe9fadcd 100644
 --- a/rust/src/java/native_callbacks/fast_path.rs
 +++ b/rust/src/java/native_callbacks/fast_path.rs
-@@ -1,3 +1,5 @@
-+use std::cell::RefCell;
+@@ -1,8 +1,9 @@
 +use std::rc::Rc;
  use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
  
  use crate::{
-@@ -30,16 +32,44 @@ fn find_world_by_pair(world_msb: i64, world_lsb: i64) -> Option<WitWorld> {
-     let ctx = CALLBACK_CONTEXT.get()?;
+     java::native_callbacks::{CALLBACK_CONTEXT, utils::with_player_uuid},
+-    wit::{WitBlockFlags, WitBlockPos, WitWorld, from_wit_uuid, to_wit_uuid},
++    wit::{WitBlockPos, WitWorld, to_wit_uuid},
+ };
+ 
+ /// Whether any virtual Netty channel on the Java side has custom pipeline handlers
+@@ -26,20 +27,9 @@ type PacketUpcallFn = unsafe extern "C" fn(
+ 
+ type HeartbeatUpcallFn = unsafe extern "C" fn();
+ 
+-fn find_world_by_pair(world_msb: i64, world_lsb: i64) -> Option<WitWorld> {
+-    let ctx = CALLBACK_CONTEXT.get()?;
++fn find_world_by_pair(world_msb: i64, world_lsb: i64) -> Option<Rc<WitWorld>> {
      let target = uuid::Uuid::from_u64_pair(world_msb as u64, world_lsb as u64);
-     let worlds = ctx.server.get_all_worlds();
+-    let worlds = ctx.server.get_all_worlds();
 -    let mut fallback = None;
 -    for world in worlds {
 -        if from_wit_uuid(world.get_uuid()) == target {
@@ -7924,60 +7979,18 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
 -        if fallback.is_none() {
 -            fallback = Some(world);
 -        }
-+    worlds.into_iter().find(|world| from_wit_uuid(world.get_uuid()) == target)
-+}
-+
-+struct CachedWorld {
-+    key: (i64, i64),
-+    world: Rc<WitWorld>,
-+}
-+
-+/// Per-thread last-world cache for the block/chunk FFI fast paths.
-+///
-+/// `find_world_by_pair` materializes every world and scans it on each call; bulk block
-+/// editing issues thousands of calls per tick, almost all against one world. A hit costs
-+/// one `Rc` clone and is only trusted when the requested id pair matches the cached
-+/// world's, which uniquely identifies a world for the server's lifetime. Worlds are
-+/// never removed at runtime, so a stale entry can only point at a still-valid world.
-+thread_local! {
-+    static WORLD_CACHE: RefCell<Option<CachedWorld>> = const { RefCell::new(None) };
-+}
-+
-+fn find_world_cached(world_msb: i64, world_lsb: i64) -> Option<Rc<WitWorld>> {
-+    let hit = WORLD_CACHE.with(|cache| {
-+        cache
-+            .borrow()
-+            .as_ref()
-+            .filter(|cached| cached.key == (world_msb, world_lsb))
-+            .map(|cached| cached.world.clone())
-+    });
-+    if hit.is_some() {
-+        return hit;
-     }
+-    }
 -    fallback
-+    let world = Rc::new(find_world_by_pair(world_msb, world_lsb)?);
-+    WORLD_CACHE.with(|cache| {
-+        *cache.borrow_mut() = Some(CachedWorld {
-+            key: (world_msb, world_lsb),
-+            world: world.clone(),
-+        });
-+    });
-+    Some(world)
++    crate::java::native_callbacks::world::find_world_cached(Some(target), true)
  }
  
  /// Whether `PacketReceivedEvent` and `PacketSentEvent` have been registered with Pumpkin.
-@@ -140,7 +170,7 @@ pub extern "C" fn ffi_fast_get_block_state_id(
+@@ -156,8 +146,11 @@ pub extern "C" fn ffi_fast_set_block_state_id(
      y: i32,
      z: i32,
- ) -> i32 {
--    let Some(world) = find_world_by_pair(world_msb, world_lsb) else {
-+    let Some(world) = find_world_cached(world_msb, world_lsb) else {
-         return -1;
-     };
-     i32::from(world.get_block_state_id(WitBlockPos { x, y, z }))
-@@ -158,10 +188,13 @@ pub extern "C" fn ffi_fast_set_block_state_id(
      state_id: i32,
-     apply_physics: i32,
+-    apply_physics: i32,
++    nms_flags: i32,
  ) -> i32 {
 +    // Pumpkin can fire plugin events (e.g. BlockPhysicsEvent) synchronously from this call;
 +    // their handlers need the JVM lock, so lend it out while we wait, as Paper runs them nested.
@@ -7985,12 +7998,31 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
      if !(0..=65535).contains(&state_id) {
          return 0;
      }
--    let Some(world) = find_world_by_pair(world_msb, world_lsb) else {
-+    let Some(world) = find_world_cached(world_msb, world_lsb) else {
+@@ -165,17 +158,13 @@ pub extern "C" fn ffi_fast_set_block_state_id(
          return 0;
      };
  
-@@ -193,6 +226,9 @@ pub extern "C" fn ffi_fast_teleport_entity(
+-    let chunk_x = x.div_euclid(16);
+-    let chunk_z = z.div_euclid(16);
+-    if !world.is_chunk_loaded(chunk_x, chunk_z) {
+-        let _ = world.get_chunk_at_async(chunk_x, chunk_z);
+-    }
++    crate::java::native_callbacks::world::load_chunk_blocking(
++        &world,
++        x.div_euclid(16),
++        z.div_euclid(16),
++    );
+ 
+-    let flags = if apply_physics != 0 {
+-        WitBlockFlags::NOTIFY_NEIGHBORS | WitBlockFlags::NOTIFY_LISTENERS
+-    } else {
+-        WitBlockFlags::NOTIFY_LISTENERS
+-    };
++    let flags = crate::java::native_callbacks::world::block_flags_from_nms(nms_flags);
+     world.set_block_state(WitBlockPos { x, y, z }, state_id as u16, flags);
+     1
+ }
+@@ -193,6 +182,9 @@ pub extern "C" fn ffi_fast_teleport_entity(
      yaw: f32,
      pitch: f32,
  ) -> i32 {
@@ -8000,7 +8032,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
      let Some(ctx) = CALLBACK_CONTEXT.get() else {
          return 0;
      };
-@@ -269,10 +305,10 @@ pub extern "C" fn ffi_fast_set_entity_velocity(
+@@ -269,10 +261,10 @@ pub extern "C" fn ffi_fast_set_entity_velocity(
  }
  
  /// Fast-path FFI entrypoint to read an entity's or player's live position, velocity, and rotation
@@ -8013,7 +8045,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
  #[unsafe(no_mangle)]
  pub unsafe extern "C" fn ffi_fast_sync_entity_state(
      entity_msb: i64,
-@@ -290,6 +326,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
+@@ -290,6 +282,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
          let (vx, vy, vz) = base.get_velocity();
          let yaw = f64::from(base.get_yaw());
          let pitch = f64::from(base.get_pitch());
@@ -8021,7 +8053,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
          unsafe {
              *out_ptr.add(0) = x;
              *out_ptr.add(1) = y;
-@@ -299,6 +336,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
+@@ -299,6 +292,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
              *out_ptr.add(5) = vz;
              *out_ptr.add(6) = yaw;
              *out_ptr.add(7) = pitch;
@@ -8029,7 +8061,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
          }
      }) {
          return 1;
-@@ -314,6 +352,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
+@@ -314,6 +308,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
              let (vx, vy, vz) = entity.get_velocity();
              let yaw = f64::from(entity.get_yaw());
              let pitch = f64::from(entity.get_pitch());
@@ -8037,7 +8069,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
              unsafe {
                  *out_ptr.add(0) = x;
                  *out_ptr.add(1) = y;
-@@ -323,6 +362,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
+@@ -323,6 +318,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
                  *out_ptr.add(5) = vz;
                  *out_ptr.add(6) = yaw;
                  *out_ptr.add(7) = pitch;
@@ -8045,23 +8077,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
              }
              return 1;
          }
-@@ -369,7 +409,7 @@ pub extern "C" fn ffi_fast_load_chunk(
-     chunk_z: i32,
-     generate: i32,
- ) -> i32 {
--    let Some(world) = find_world_by_pair(world_msb, world_lsb) else {
-+    let Some(world) = find_world_cached(world_msb, world_lsb) else {
-         return 0;
-     };
- 
-@@ -391,12 +431,26 @@ pub extern "C" fn ffi_fast_is_chunk_generated(
-     chunk_x: i32,
-     chunk_z: i32,
- ) -> i32 {
--    let Some(world) = find_world_by_pair(world_msb, world_lsb) else {
-+    let Some(world) = find_world_cached(world_msb, world_lsb) else {
-         return 0;
-     };
+@@ -397,6 +393,20 @@ pub extern "C" fn ffi_fast_is_chunk_generated(
      i32::from(world.is_chunk_generated(chunk_x, chunk_z))
  }
  
@@ -8073,7 +8089,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
 +    chunk_x: i32,
 +    chunk_z: i32,
 +) -> i32 {
-+    let Some(world) = find_world_cached(world_msb, world_lsb) else {
++    let Some(world) = find_world_by_pair(world_msb, world_lsb) else {
 +        return 0;
 +    };
 +    i32::from(world.is_chunk_loaded(chunk_x, chunk_z))
@@ -8082,7 +8098,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339a
  pub fn initialize_fast_path_callbacks(env: &mut jni::Env) -> anyhow::Result<()> {
      let args = [
          jni::objects::JValue::Long(ffi_fast_get_block_state_id as *const () as i64),
-@@ -409,11 +463,12 @@ pub fn initialize_fast_path_callbacks(env: &mut jni::Env) -> anyhow::Result<()>
+@@ -409,11 +419,12 @@ pub fn initialize_fast_path_callbacks(env: &mut jni::Env) -> anyhow::Result<()>
          jni::objects::JValue::Long(ffi_fast_register_upcalls as *const () as i64),
          jni::objects::JValue::Long(ffi_fast_load_chunk as *const () as i64),
          jni::objects::JValue::Long(ffi_fast_is_chunk_generated as *const () as i64),
@@ -8336,7 +8352,7 @@ index 80179ca6264a27007375e0fd83422c98bf54651e..fd13fb5b096ea3fea8edf4d865130ad1
  }
  
 diff --git a/rust/src/java/native_callbacks/world.rs b/rust/src/java/native_callbacks/world.rs
-index 19340a3d3eb470ea3dcc038f645a46459892f6fe..945ec19106b908786ee0a18a9119eca08b4d4623 100644
+index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c92375037d24536 100644
 --- a/rust/src/java/native_callbacks/world.rs
 +++ b/rust/src/java/native_callbacks/world.rs
 @@ -9,7 +9,9 @@ use crate::{
@@ -8359,25 +8375,219 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..945ec19106b908786ee0a18a9119eca0
          WitGameRule, WitGameRuleValue, WitHeightmapType, WitParticle, WitWorld, WitWorldDifficulty,
          WitWorldSpawnLocation, biome_to_name, entity_type_from_name, entity_type_to_name,
          format_block_state, from_wit_uuid, game_rule_from_name, parse_block_state_id,
-@@ -34,7 +36,7 @@ use crate::{
+@@ -32,37 +34,147 @@ use crate::{
+     },
+ };
  
- pub(crate) fn find_world(world_uuid_proto: Option<&ProtoUuid>) -> Option<WitWorld> {
-     let ctx = CALLBACK_CONTEXT.get()?;
+-pub(crate) fn find_world(world_uuid_proto: Option<&ProtoUuid>) -> Option<WitWorld> {
+-    let ctx = CALLBACK_CONTEXT.get()?;
 -    let target = world_uuid_proto.and_then(|p| uuid::Uuid::parse_str(&p.value).ok());
-+    let target = if let Some(p) = world_uuid_proto { Some(uuid::Uuid::parse_str(&p.value).ok()?) } else { None };
-     let mut fallback = None;
-     for world in ctx.server.get_all_worlds() {
-         if let Some(target_uuid) = target
-@@ -42,7 +44,7 @@ pub(crate) fn find_world(world_uuid_proto: Option<&ProtoUuid>) -> Option<WitWorl
-         {
+-    let mut fallback = None;
+-    for world in ctx.server.get_all_worlds() {
+-        if let Some(target_uuid) = target
+-            && from_wit_uuid(world.get_uuid()) == target_uuid
+-        {
++thread_local! {
++    /// World handles by UUID. Listing worlds and asking each for its UUID costs several
++    /// round trips to the plugin store, far more than the block read a lookup usually serves.
++    /// Never dropped: dropping a handle calls into the host, which panics once the thread's
++    /// local data is being torn down at thread exit.
++    static WORLD_CACHE: std::mem::ManuallyDrop<
++        std::cell::RefCell<Vec<(uuid::Uuid, std::rc::Rc<WitWorld>)>>,
++    > = const { std::mem::ManuallyDrop::new(std::cell::RefCell::new(Vec::new())) };
++}
++
++/// Finds a world by UUID, or (unless `exact`) falls back to the first world.
++pub(crate) fn find_world_cached(
++    target: Option<uuid::Uuid>,
++    exact: bool,
++) -> Option<std::rc::Rc<WitWorld>> {
++    let lookup = |cache: &Vec<(uuid::Uuid, std::rc::Rc<WitWorld>)>| {
++        target.and_then(|t| cache.iter().find(|(u, _)| *u == t).map(|(_, w)| w.clone()))
++    };
++    WORLD_CACHE.with(|cell| {
++        if let Some(world) = lookup(&cell.borrow()) {
              return Some(world);
          }
 -        if fallback.is_none() {
-+        if target.is_none() && fallback.is_none() {
-             fallback = Some(world);
-         }
+-            fallback = Some(world);
+-        }
+-    }
+-    fallback
++        let ctx = CALLBACK_CONTEXT.get()?;
++        let fresh: Vec<_> = ctx
++            .server
++            .get_all_worlds()
++            .into_iter()
++            .map(|world| (from_wit_uuid(world.get_uuid()), std::rc::Rc::new(world)))
++            .collect();
++        *cell.borrow_mut() = fresh;
++        let cache = cell.borrow();
++        lookup(&cache).or_else(|| {
++            if exact {
++                None
++            } else {
++                cache.first().map(|(_, w)| w.clone())
++            }
++        })
++    })
+ }
+ 
+-pub(crate) fn find_world_exact(world_uuid: uuid::Uuid) -> Option<WitWorld> {
+-    let ctx = CALLBACK_CONTEXT.get()?;
+-    ctx.server
+-        .get_all_worlds()
+-        .into_iter()
+-        .find(|w| from_wit_uuid(w.get_uuid()) == world_uuid)
++pub(crate) fn find_world(world_uuid_proto: Option<&ProtoUuid>) -> Option<std::rc::Rc<WitWorld>> {
++    let target = match world_uuid_proto {
++        Some(p) => Some(uuid::Uuid::parse_str(&p.value).ok()?),
++        None => None,
++    };
++    find_world_cached(target, false)
+ }
+ 
++pub(crate) fn find_world_exact(world_uuid: uuid::Uuid) -> Option<std::rc::Rc<WitWorld>> {
++    find_world_cached(Some(world_uuid), true)
++}
++
++/// Synchronously loads the chunk containing block `(x, z)`, like Paper's `getChunkAt`.
+ fn ensure_chunk_loaded(world: &WitWorld, x: i32, z: i32) {
+-    let chunk_x = x.div_euclid(16);
+-    let chunk_z = z.div_euclid(16);
+-    if !world.is_chunk_loaded(chunk_x, chunk_z) {
+-        let _ = world.get_chunk_at_async(chunk_x, chunk_z);
++    load_chunk_blocking(world, x.div_euclid(16), z.div_euclid(16));
++}
++
++/// Blocks until chunk `(chunk_x, chunk_z)` is loaded, giving up after a timeout.
++///
++/// This must not use the async `get-chunk-at-async` import: these callbacks often run while a
++/// PatchBukkit export (an event or tick dispatch) is active, and async imports are driven by
++/// the plugin store's event loop, which is blocked until that export returns. That deadlocked
++/// the server. Instead a force ticket is added through the synchronous import and the chunk
++/// scheduler, which runs on its own thread, is polled until the chunk is in the loaded map.
++pub(crate) fn load_chunk_blocking(world: &WitWorld, chunk_x: i32, chunk_z: i32) -> bool {
++    if world.is_chunk_loaded(chunk_x, chunk_z) {
++        return true;
++    }
++    let was_forced = world.is_chunk_force_loaded(chunk_x, chunk_z);
++    if !was_forced {
++        world.set_chunk_force_loaded(chunk_x, chunk_z, true);
++    }
++    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
++    let mut loaded = world.is_chunk_loaded(chunk_x, chunk_z);
++    while !loaded && std::time::Instant::now() < deadline {
++        std::thread::sleep(std::time::Duration::from_millis(1));
++        loaded = world.is_chunk_loaded(chunk_x, chunk_z);
++    }
++    if !was_forced {
++        // Like the short-lived ticket of a synchronous chunk load in Paper, keep the chunk
++        // loaded for a moment instead of letting it unload right after this access.
++        hold_chunk_briefly(from_wit_uuid(world.get_uuid()), chunk_x, chunk_z);
++    }
++    if !loaded {
++        tracing::warn!("[PatchBukkit] Timed out loading chunk ({chunk_x}, {chunk_z})");
      }
-@@ -249,6 +251,33 @@ pub fn ffi_native_bridge_set_block_data_impl(request: SetBlockDataRequest) -> Op
++    loaded
++}
++
++/// How long a chunk loaded for a single access stays loaded.
++const CHUNK_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
++
++/// Chunks force-loaded only to serve an access, with the time they are released.
++static HELD_CHUNKS: std::sync::LazyLock<
++    std::sync::Mutex<std::collections::HashMap<(uuid::Uuid, i32, i32), std::time::Instant>>,
++> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
++
++fn hold_chunk_briefly(world_uuid: uuid::Uuid, chunk_x: i32, chunk_z: i32) {
++    static RELEASER: std::sync::Once = std::sync::Once::new();
++    HELD_CHUNKS
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner)
++        .insert((world_uuid, chunk_x, chunk_z), std::time::Instant::now() + CHUNK_HOLD);
++    RELEASER.call_once(|| {
++        let _ = std::thread::Builder::new()
++            .name("patchbukkit-chunk-release".into())
++            .spawn(|| {
++                loop {
++                    std::thread::sleep(std::time::Duration::from_millis(250));
++                    let now = std::time::Instant::now();
++                    let expired: Vec<_> = {
++                        let mut held = HELD_CHUNKS
++                            .lock()
++                            .unwrap_or_else(std::sync::PoisonError::into_inner);
++                        let expired: Vec<_> = held
++                            .iter()
++                            .filter(|(_, until)| **until <= now)
++                            .map(|(key, _)| *key)
++                            .collect();
++                        for key in &expired {
++                            held.remove(key);
++                        }
++                        expired
++                    };
++                    for (world_uuid, x, z) in expired {
++                        if let Some(world) = find_world_exact(world_uuid) {
++                            world.set_chunk_force_loaded(x, z, false);
++                        }
++                    }
++                }
++            });
++    });
++}
++
++/// Forgets a held chunk, so an explicit force-load setting is not undone later.
++fn release_held_chunk(world_uuid: uuid::Uuid, chunk_x: i32, chunk_z: i32) {
++    HELD_CHUNKS
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner)
++        .remove(&(world_uuid, chunk_x, chunk_z));
+ }
+ 
+ const LEGACY_GAMERULE_ALIASES: &[(&str, WitGameRule, bool)] = &[
+@@ -228,13 +340,36 @@ pub fn ffi_native_bridge_get_block_data_impl(
+     })
+ }
+ 
++/// Maps vanilla `Block.UPDATE_*` flags, as Paper passes them to `Level.setBlock`, to Pumpkin's.
++/// Bit 16 (`UPDATE_KNOWN_SHAPE`) has no Pumpkin equivalent and is dropped.
++pub fn block_flags_from_nms(nms: i32) -> WitBlockFlags {
++    const MAPPING: [(i32, WitBlockFlags); 7] = [
++        (1, WitBlockFlags::NOTIFY_NEIGHBORS),
++        (2, WitBlockFlags::NOTIFY_LISTENERS),
++        (32, WitBlockFlags::SKIP_DROPS),
++        (64, WitBlockFlags::MOVED),
++        (128, WitBlockFlags::SKIP_REDSTONE_WIRE_STATE_REPLACEMENT),
++        (256, WitBlockFlags::SKIP_BLOCK_ENTITY_REPLACED_CALLBACK),
++        (512, WitBlockFlags::SKIP_BLOCK_ADDED_CALLBACK),
++    ];
++    let mut flags = WitBlockFlags::empty();
++    for (bit, flag) in MAPPING {
++        if nms & bit != 0 {
++            flags = flags | flag;
++        }
++    }
++    flags
++}
++
+ pub fn ffi_native_bridge_set_block_data_impl(request: SetBlockDataRequest) -> Option<()> {
+     let world = find_world(request.world_uuid.as_ref())?;
+     let state_id = parse_block_state_id(&request.block_state);
+-    let flags = if request.apply_physics {
+-        WitBlockFlags::NOTIFY_NEIGHBORS | WitBlockFlags::NOTIFY_LISTENERS
+-    } else {
+-        WitBlockFlags::NOTIFY_LISTENERS
++    let flags = match request.nms_flags {
++        Some(nms) => block_flags_from_nms(nms),
++        None if request.apply_physics => {
++            WitBlockFlags::NOTIFY_NEIGHBORS | WitBlockFlags::NOTIFY_LISTENERS
++        }
++        None => WitBlockFlags::NOTIFY_LISTENERS,
+     };
+     ensure_chunk_loaded(&world, request.x, request.z);
+     world.set_block_state(
+@@ -249,6 +384,33 @@ pub fn ffi_native_bridge_set_block_data_impl(request: SetBlockDataRequest) -> Op
      Some(())
  }
  
@@ -8411,7 +8621,33 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..945ec19106b908786ee0a18a9119eca0
  pub fn ffi_native_bridge_spawn_particle_impl(request: SpawnParticleRequest) -> Option<()> {
      let ctx = CALLBACK_CONTEXT.get()?;
      let particle = particle_from_name(&request.particle).unwrap_or(WitParticle::Flame);
-@@ -443,6 +472,7 @@ pub fn ffi_native_bridge_set_world_weather_impl(request: SetWorldWeatherRequest)
+@@ -306,6 +468,14 @@ pub fn ffi_native_bridge_get_worlds_impl(_request: EmptyRequest) -> Option<GetWo
+     Some(GetWorldsResponse { world_uuids })
+ }
+ 
++/// Pumpkin stores these as `f32` and widens them, so 0.2 arrives as 0.20000000298...; Paper
++/// stores doubles. Re-reads the value through the `f32`'s shortest decimal form.
++fn f32_to_f64_exact_decimal(value: f64) -> f64 {
++    #[expect(clippy::cast_possible_truncation, reason = "the value originates from an f32")]
++    let narrow = value as f32;
++    narrow.to_string().parse().unwrap_or(value)
++}
++
+ pub fn ffi_native_bridge_get_world_border_impl(
+     request: GetWorldBorderRequest,
+ ) -> Option<WorldBorderData> {
+@@ -320,8 +490,8 @@ pub fn ffi_native_bridge_get_world_border_impl(
+         speed: wb.get_target_speed(),
+         warning_time: wb.get_warning_delay(),
+         warning_blocks: wb.get_warning_distance(),
+-        damage_per_block: wb.get_damage_amount(),
+-        damage_buffer: wb.get_damage_buffer(),
++        damage_per_block: f32_to_f64_exact_decimal(wb.get_damage_amount()),
++        damage_buffer: f32_to_f64_exact_decimal(wb.get_damage_buffer()),
+         max_center_coordinate: wb.get_max_center_coordinate(),
+     })
+ }
+@@ -443,6 +613,7 @@ pub fn ffi_native_bridge_set_world_weather_impl(request: SetWorldWeatherRequest)
  
  pub fn ffi_native_bridge_set_world_spawn_impl(request: SetWorldSpawnRequest) -> Option<()> {
      let world = find_world(request.world_uuid.as_ref())?;
@@ -8419,7 +8655,32 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..945ec19106b908786ee0a18a9119eca0
      world.set_spawn_location(WitWorldSpawnLocation {
          pos: WitBlockPos {
              x: request.x,
-@@ -760,7 +790,7 @@ pub fn ffi_native_bridge_strike_lightning_impl(request: StrikeLightningRequest)
+@@ -682,6 +853,7 @@ pub fn ffi_native_bridge_set_chunk_force_loaded_impl(
+     request: SetChunkForceLoadedRequest,
+ ) -> Option<()> {
+     let world = find_world(request.world_uuid.as_ref())?;
++    release_held_chunk(from_wit_uuid(world.get_uuid()), request.x, request.z);
+     world.set_chunk_force_loaded(request.x, request.z, request.forced);
+     Some(())
+ }
+@@ -690,9 +862,16 @@ pub fn ffi_native_bridge_get_force_loaded_chunks_impl(
+     request: GetForceLoadedChunksRequest,
+ ) -> Option<GetForceLoadedChunksResponse> {
+     let world = find_world(request.world_uuid.as_ref())?;
++    let world_uuid = from_wit_uuid(world.get_uuid());
++    // Chunks held only to serve an access are not force-loaded as far as plugins can tell.
++    let held = HELD_CHUNKS
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner)
++        .clone();
+     let chunks = world
+         .get_force_loaded_chunks()
+         .into_iter()
++        .filter(|(x, z)| !held.contains_key(&(world_uuid, *x, *z)))
+         .map(|(x, z)| ChunkCoordProto { x, z })
+         .collect();
+     Some(GetForceLoadedChunksResponse { chunks })
+@@ -760,7 +939,7 @@ pub fn ffi_native_bridge_strike_lightning_impl(request: StrikeLightningRequest)
  
  /// Converts unnamed root compound NBT (`[0x0A, entries..., 0x00]`) returned by WIT
  /// into Java `NbtIo`-compatible named root compound NBT (`[0x0A, 0x00, 0x00, entries..., 0x00]`).
@@ -8428,7 +8689,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..945ec19106b908786ee0a18a9119eca0
      if bytes.first() == Some(&0x0A) {
          let mut out = Vec::with_capacity(bytes.len() + 2);
          out.push(0x0A);
-@@ -775,7 +805,7 @@ fn unnamed_nbt_to_named(bytes: &[u8]) -> Vec<u8> {
+@@ -775,7 +954,7 @@ fn unnamed_nbt_to_named(bytes: &[u8]) -> Vec<u8> {
  
  /// Converts Java `NbtIo` named root compound NBT (`[0x0A, hi, lo, name..., entries..., 0x00]`)
  /// into unnamed root compound NBT (`[0x0A, entries..., 0x00]`) expected by WIT.
