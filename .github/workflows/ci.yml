@@ -18,6 +18,7 @@ env:
   # Incremental compilation cannot be cached by sccache and rarely helps in
   # CI (every run starts from a restored cache anyway).
   CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: "never"
 
 jobs:
   build:
@@ -26,12 +27,31 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      - name: Compute release artifact cache key
+        id: relkey
+        run: |
+          digest=$(cat patches/pumpkin.patch patches/patchbukkit.patch run.sh .github/workflows/ci.yml | sha256sum | cut -c1-32)
+          echo "key=release-artifacts-${{ runner.os }}-v1-$digest" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Release cache::key=$digest"
+      - name: Restore cached release artifacts
+        id: relrestore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            pumpkin/target/release/pumpkin
+            patchbukkit/rust/target/release/libpatchbukkit.so
+            patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar
+          key: ${{ steps.relkey.outputs.key }}
+          fail-on-cache-miss: false
       - uses: actions/setup-java@v5
+        if: steps.relrestore.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: '25'
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.relrestore.outputs.cache-hit != 'true'
       - name: Install mold linker and enable thin LTO (best effort)
+        if: steps.relrestore.outputs.cache-hit != 'true'
         run: |
           if sudo apt-get update -qq && sudo apt-get install -y -qq mold; then
             echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
@@ -45,6 +65,7 @@ jobs:
           echo "CARGO_PROFILE_RELEASE_LTO=thin" >> "$GITHUB_ENV"
           echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
       - name: Install sccache
+        if: steps.relrestore.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
           ver=v0.23.0
@@ -65,24 +86,30 @@ jobs:
             echo "::warning title=sccache unavailable::Continuing without sccache"
           fi
       - name: Prepare pinned sources
+        if: steps.relrestore.outputs.cache-hit != 'true'
         run: |
           ./run.sh setup
           cp patchbukkit/rust/Cargo.lock "$RUNNER_TEMP/patchbukkit-lock-before"
       - name: Cache sccache (release)
+        if: steps.relrestore.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/sccache-cache
-          key: sccache-build-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}
+          # The run_id suffix keeps the cache refreshable: actions/cache entries are
+          # immutable, so a key without it would freeze at the first-ever snapshot.
+          key: sccache-build-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}-${{ github.run_id }}
           restore-keys: |
             sccache-build-${{ runner.os }}-
 
       - uses: Swatinem/rust-cache@v2
+        if: steps.relrestore.outputs.cache-hit != 'true'
         with:
           cache-on-failure: true
           workspaces: |
             pumpkin
             patchbukkit/rust
       - name: Cache Gradle / Paperweight
+        if: steps.relrestore.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -92,6 +119,7 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
       - name: Build Pumpkin and PatchBukkit
+        if: steps.relrestore.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -o pipefail
@@ -126,6 +154,15 @@ jobs:
                   payload = base64.b64encode(gzip.compress(delta.encode(), mtime=0)).decode()
                   print('::notice title=PatchBukkit lock delta (gzip/base64)::' + payload)
           PY
+      - name: Cache release artifacts
+        if: steps.relrestore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            pumpkin/target/release/pumpkin
+            patchbukkit/rust/target/release/libpatchbukkit.so
+            patchbukkit/java/patchbukkit/build/libs/patchbukkit.jar
+          key: ${{ steps.relkey.outputs.key }}
       - name: Report sccache stats (build)
         if: ${{ always() }}
         run: |
@@ -172,6 +209,17 @@ jobs:
             gradle-${{ runner.os }}-
       - name: Prepare pinned sources
         run: ./run.sh setup
+      - name: Cache Gradle build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            patchbukkit/java/patchbukkit/build
+            patchbukkit/java/protoc-gen-ffi/build
+          # Gradle's own up-to-date checks make a restored build dir from an older
+          # commit safe: only inputs that actually changed get recompiled.
+          key: gradle-build-${{ runner.os }}-${{ hashFiles('patchbukkit/java/patchbukkit/build.gradle.kts', 'patchbukkit/java/build.gradle.kts') }}-${{ github.run_id }}
+          restore-keys: |
+            gradle-build-${{ runner.os }}-
       - name: Run Java tests
         shell: bash
         run: |
@@ -250,9 +298,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/sccache-cache
-          key: sccache-testrust-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}
+          key: sccache-dev-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}-${{ github.run_id }}-testrust
           restore-keys: |
-            sccache-testrust-${{ runner.os }}-
+            sccache-dev-${{ runner.os }}-
 
       - name: Prepare pinned sources
         run: ./run.sh setup
@@ -326,9 +374,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/sccache-cache
-          key: sccache-testcore-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}
+          key: sccache-dev-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}-${{ github.run_id }}-testcore
           restore-keys: |
-            sccache-testcore-${{ runner.os }}-
+            sccache-dev-${{ runner.os }}-
 
       - name: Prepare pinned sources
         run: ./run.sh setup
