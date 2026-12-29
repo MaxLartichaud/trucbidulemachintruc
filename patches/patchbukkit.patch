@@ -122,7 +122,7 @@ index 3a1f072bb2f33ee90695d607fd59ac6e5cca7daf..1704082b16a1f5449d3b8b2c2d115111
  
      /** Returns the list of bridge sources applied to {@code target} (for diagnostics & tests). */
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
-index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476cd9f6c13e 100644
+index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..e1a8b4e7b20d0deb43b21e212fc473ab15fc56ce 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/CommandBridge.java
 @@ -29,7 +29,7 @@ import patchbukkit.command.RegisterCommandRequest;
@@ -148,7 +148,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
              }
          }
      }
-@@ -161,63 +162,75 @@ public final class CommandBridge {
+@@ -161,63 +162,73 @@ public final class CommandBridge {
          String fallbackPrefix,
          Command command
      ) {
@@ -167,14 +167,10 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
 -                    }
 -                }
 -            } catch (Throwable ignored) {}
-+            // The private registration hook also runs for aliases that Paper rejected.
-+            // The forwarding map is authoritative: never synthesize bare aliases for /commands.
-+            if (map.getKnownCommands().get(key) != command) return;
-         }
+-        }
 -        onBukkitCommandRegistered(label, fallbackPrefix, command);
-+        onBukkitCommandRegistered(key, fallbackPrefix, command);
-     }
- 
+-    }
+-
 -    private static void registerSlashVariants(
 -        Map<String, Command> known,
 -        String rawKey,
@@ -196,13 +192,31 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
 -            String pfx = fallbackPrefix.trim().toLowerCase(java.util.Locale.ROOT);
 -            putIfMissing(known, pfx + ":" + clean, command);
 -            putIfMissing(known, "/" + pfx + ":" + clean, command);
-+    private static boolean isVanillaCommand(Command command) {
-+        if (command == null) return false;
-+        if (command instanceof org.bukkit.command.PluginIdentifiableCommand) return false;
+-        }
+-    }
+-
+-    private static void putIfMissing(Map<String, Command> known, String key, Command command) {
+-        if (!known.containsKey(key)) {
+-            known.put(key, command);
++            // The private registration hook also runs for aliases that Paper rejected.
++            // The forwarding map is authoritative: never synthesize bare aliases for /commands.
++            if (map.getKnownCommands().get(key) != command) return;
+         }
++        onBukkitCommandRegistered(key, fallbackPrefix, command);
+     }
+ 
+     private static boolean isVanillaCommand(Command command) {
+         if (command == null) return false;
+         if (command instanceof org.bukkit.command.PluginIdentifiableCommand) return false;
+-        if (command instanceof org.bukkit.craftbukkit.command.VanillaCommandWrapper
+-            || command instanceof org.bukkit.command.defaults.BukkitCommand) {
+-            return true;
+-        }
 +        if (command instanceof org.bukkit.craftbukkit.command.VanillaCommandWrapper) return true;
-+        String className = command.getClass().getName();
-+        return className.startsWith("net.minecraft.")
-+            || className.startsWith("org.bukkit.craftbukkit.command.")
+         String className = command.getClass().getName();
+         return className.startsWith("net.minecraft.")
+             || className.startsWith("org.bukkit.craftbukkit.command.")
+-            || className.startsWith("org.bukkit.command.defaults.");
 +            || className.startsWith("org.bukkit.command.defaults.")
 +            || className.startsWith("co.aikar.timings.");
 +    }
@@ -212,12 +226,9 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
 +            return PaperCommands.INSTANCE.getDispatcherInternal();
 +        } catch (IllegalStateException ignored) {
 +            return null;
-         }
-     }
- 
--    private static void putIfMissing(Map<String, Command> known, String key, Command command) {
--        if (!known.containsKey(key)) {
--            known.put(key, command);
++        }
++    }
++
 +    /**
 +     * The upstream Minecraft dispatcher that PaperCommands mirrors API command nodes into.
 +     * Vanilla parse/execute runs here (this is the path real Paper uses for chat commands);
@@ -229,15 +240,9 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
 +            return HeadlessPaperServer.get().server.getServer().getCommands().upstreamDispatcher;
 +        } catch (Throwable ignored) {
 +            return null;
-         }
-     }
- 
--    private static boolean isVanillaCommand(Command command) {
--        if (command == null) return false;
--        if (command instanceof org.bukkit.command.PluginIdentifiableCommand) return false;
--        if (command instanceof org.bukkit.craftbukkit.command.VanillaCommandWrapper
--            || command instanceof org.bukkit.command.defaults.BukkitCommand) {
--            return true;
++        }
++    }
++
 +    /**
 +     * Resolves the Minecraft source stack for a sender. The Paper API source stack returned
 +     * by {@code VanillaCommandWrapper.getListener} is implemented by the Minecraft stack, so
@@ -249,12 +254,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
 +            if (source instanceof net.minecraft.commands.CommandSourceStack mcSource) {
 +                return mcSource;
 +            }
-+        } catch (Throwable ignored) {
-         }
--        String className = command.getClass().getName();
--        return className.startsWith("net.minecraft.")
--            || className.startsWith("org.bukkit.craftbukkit.command.")
--            || className.startsWith("org.bukkit.command.defaults.");
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
 +        try {
 +            // Only reuse the server console stack for console senders; falling back to it for a
 +            // player would silently run their command with the console as executor/sender.
@@ -264,13 +264,12 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
 +                    return mcSource;
 +                }
 +            }
-+        } catch (Throwable ignored) {
-+        }
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
 +        return null;
      }
  
      public static void captureVanillaCommands(net.minecraft.server.dedicated.DedicatedServer server) {
-@@ -225,16 +238,17 @@ public final class CommandBridge {
+@@ -225,33 +236,44 @@ public final class CommandBridge {
          CraftServer craftServer = server.server;
          try {
              for (Map.Entry<String, Command> entry : craftServer.getCommandMap().getKnownCommands().entrySet()) {
@@ -279,7 +278,8 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
                      VANILLA_COMMANDS.add(entry.getKey().trim().toLowerCase(java.util.Locale.ROOT));
                  }
              }
-         } catch (Throwable ignored) {}
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
          try {
 -            var dispatcher = PaperCommands.INSTANCE.getDispatcherInternal();
 +            var dispatcher = paperDispatcher();
@@ -291,7 +291,12 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
                          VANILLA_COMMANDS.add(lit.getLiteral().trim().toLowerCase(java.util.Locale.ROOT));
                      }
                  }
-@@ -246,12 +260,22 @@ public final class CommandBridge {
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
+     }
+ 
+     public static void onBrigadierCommandRegistered(
          PluginMeta pluginMeta,
          String label,
          String description,
@@ -317,7 +322,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
      }
  
      public static void onBukkitCommandRegistered(String label, String fallbackPrefix, Command command) {
-@@ -268,59 +292,99 @@ public final class CommandBridge {
+@@ -268,57 +290,97 @@ public final class CommandBridge {
                  }
              }
          }
@@ -434,24 +439,39 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
 +                && REGISTERED_COMMANDS.remove(entry.getKey(), entry.getValue())) {
 +                removed++;
 +            }
-+        }
+         }
 +        if (removed > 0) {
 +            LOGGER.info("[PatchBukkit] Cleared " + removed + " mirrored command registration(s) of disabled plugin '" + pluginName + "'");
-         }
-     }
- 
++        }
++    }
++
 +    private static boolean claimCommand(String name, String owner) {
 +        String existing = REGISTERED_COMMANDS.putIfAbsent(name, owner);
 +        if (existing == null) return true;
 +        if (existing.equalsIgnoreCase(owner)) return false;
 +        if (owner.isEmpty() || "paper".equalsIgnoreCase(owner)) return false;
 +        return REGISTERED_COMMANDS.replace(name, existing, owner);
-+    }
-+
-     private static volatile int lastKnownCommandCount = -1;
+     }
  
-     public static void checkAndSyncIfNeeded() {
-@@ -351,33 +415,19 @@ public final class CommandBridge {
+     private static volatile int lastKnownCommandCount = -1;
+@@ -333,7 +395,7 @@ public final class CommandBridge {
+                     lastKnownCommandCount = count;
+                     syncAll(dedicatedServer);
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
+         }
+     }
+ 
+@@ -344,40 +406,26 @@ public final class CommandBridge {
+             LOGGER.info("[PatchBukkit] syncAll running. knownCommands size=" 
+                 + craftServer.getCommandMap().getKnownCommands().size() 
+                 + " keys=" + craftServer.getCommandMap().getKnownCommands().keySet());
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
+         for (Map.Entry<String, Command> entry : craftServer.getCommandMap().getKnownCommands().entrySet()) {
+             Command cmd = entry.getValue();
+             if (cmd == null || isVanillaCommand(cmd)) continue;
              String key = entry.getKey();
              if (key == null) continue;
              String cleanKey = key.trim().toLowerCase(java.util.Locale.ROOT);
@@ -490,7 +510,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
                      }
                  }
              }
-@@ -385,24 +435,8 @@ public final class CommandBridge {
+@@ -385,24 +433,8 @@ public final class CommandBridge {
              LOGGER.log(Level.FINE, "PaperCommands dispatcher not available for sync", t);
          }
  
@@ -517,7 +537,21 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
      }
  
      private static org.bukkit.command.CommandSender resolveSender(
-@@ -505,11 +539,13 @@ public final class CommandBridge {
+@@ -434,11 +466,11 @@ public final class CommandBridge {
+                     if (human.isOp() != isOp) {
+                         PlayerBridge.applyOpFromPumpkin(human, isOp);
+                     }
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
+             } else if (sender != null && isOp) {
+                 try {
+                     sender.setOp(true);
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
+             }
+             if (sender != null) {
+                 return sender;
+@@ -505,11 +537,13 @@ public final class CommandBridge {
                          LOGGER.info("[PatchBukkit] ServerCommandEvent was cancelled (handled by plugin) for: " + commandLabel(cmdWithoutSlash));
                          return true;
                      }
@@ -536,7 +570,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
                      }
                  } catch (Throwable t) {
                      LOGGER.log(Level.WARNING, "[PatchBukkit] Error firing ServerCommandEvent for: " + commandLabel(cmdWithoutSlash), redacted(t));
-@@ -518,6 +554,8 @@ public final class CommandBridge {
+@@ -518,6 +552,8 @@ public final class CommandBridge {
  
              if (HeadlessPaperServer.isBooted()) {
                  try {
@@ -545,7 +579,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
                      boolean handled = HeadlessPaperServer.get().server.dispatchCommand(sender, cmdWithoutSlash);
                      LOGGER.info("[PatchBukkit] dispatchCommand('" + commandLabel(cmdWithoutSlash) + "') sender=" + sender.getName()
                          + " (" + sender.getClass().getSimpleName() + ") -> " + handled);
-@@ -547,6 +585,51 @@ public final class CommandBridge {
+@@ -547,6 +583,51 @@ public final class CommandBridge {
          }
      }
  
@@ -597,7 +631,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
      public static String[] tabCompleteRaw(
          String senderUuid,
          String senderName,
-@@ -575,25 +658,45 @@ public final class CommandBridge {
+@@ -575,25 +656,45 @@ public final class CommandBridge {
                      loc = new org.bukkit.Location(world, x, y, z);
                  }
              }
@@ -653,7 +687,7 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
 +                                list.add(value);
 +                            }
 +                        }
-+                    } catch (Throwable ignored) {}
++                    } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] CommandBridge operation failed", t); }
 +                }
 +                if (list == null) list = HeadlessPaperServer.get().server.getCommandMap().tabComplete(sender, raw, loc);
 +            } else {
@@ -661,6 +695,348 @@ index 4e22d7eb1796f491b21300afd9fddd8ba4a408c4..73a010ecb99561b71c6b2dafce26476c
              }
              if (list == null || list.isEmpty()) {
                  return new String[0];
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EntityBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EntityBridge.java
+index 78b0c08f0f052dc5032badbeb07960094b4c84ad..5e9c5a8d038b850b4491d1d44340576fab68301e 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EntityBridge.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EntityBridge.java
+@@ -124,7 +124,7 @@ public final class EntityBridge {
+             try {
+                 INTERNAL_SET_ABSORPTION_METHOD.invoke(handle, safe);
+                 return;
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+         }
+         handle.setAbsorptionAmount(safe);
+     }
+@@ -401,7 +401,7 @@ public final class EntityBridge {
+             if (BuiltInRegistries.ENTITY_TYPE.containsKey(key)) {
+                 return BuiltInRegistries.ENTITY_TYPE.getValue(key);
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+         return net.minecraft.world.entity.EntityTypes.PIG;
+     }
+ 
+@@ -497,7 +497,7 @@ public final class EntityBridge {
+                     info.getIsPlayer()
+                 );
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+         return null;
+     }
+ 
+@@ -536,7 +536,7 @@ public final class EntityBridge {
+                     );
+                 }
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+         return null;
+     }
+ 
+@@ -567,7 +567,7 @@ public final class EntityBridge {
+                     );
+                 }
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+     }
+ 
+     public static void handleEntityAdded(Entity entity) {
+@@ -600,7 +600,7 @@ public final class EntityBridge {
+                     if (resp != null && resp.getEntityId() != 0 && resp.getEntityId() != entity.getId()) {
+                         entity.setId(resp.getEntityId());
+                     }
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+             }
+         }
+     }
+@@ -609,7 +609,7 @@ public final class EntityBridge {
+         if (entity == null || entity instanceof ServerPlayer || entity instanceof LightningBolt) return;
+         try {
+             NativeBridgeFfi.removeEntity(BridgeUtils.convertUuid(entity.getUUID()));
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+     }
+ 
+     public static void handleEntityTeleported(CraftEntity craftEntity, Location location) {
+@@ -635,7 +635,7 @@ public final class EntityBridge {
+                 .setLocation(BridgeUtils.convertLocation(location))
+                 .build();
+             NativeBridgeFfi.teleportEntity(req);
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+     }
+ 
+     public static void handleEntityVelocitySet(CraftEntity craftEntity, Vector velocity) {
+@@ -659,7 +659,7 @@ public final class EntityBridge {
+                 .setZ(velocity.getZ())
+                 .build();
+             NativeBridgeFfi.setEntityVelocity(req);
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+     }
+ 
+     public static void syncEntityStateFromPumpkin(CraftEntity craftEntity) {
+@@ -681,8 +681,7 @@ public final class EntityBridge {
+                     handle.setDeltaMovement(vel.getX(), vel.getY(), vel.getZ());
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -696,7 +695,7 @@ public final class EntityBridge {
+             if (res != null) {
+                 return res.getOnGround();
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+         return fallback;
+     }
+ 
+@@ -711,7 +710,7 @@ public final class EntityBridge {
+                     .setPose(pose.name())
+                     .build()
+             );
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+     }
+ 
+     public static int getEntityIdFromPumpkin(CraftEntity craftEntity, int fallback) {
+@@ -723,7 +722,7 @@ public final class EntityBridge {
+             if (res != null && res.getEntityId() != 0) {
+                 return res.getEntityId();
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); }
+         return fallback;
+     }
+ 
+@@ -764,8 +763,7 @@ public final class EntityBridge {
+             Set<String> tags = handle.entityTags();
+             tags.clear();
+             tags.addAll(res.getScoreboardTagsList());
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -780,8 +778,7 @@ public final class EntityBridge {
+                 .setUuid(BridgeUtils.convertUuid(handle.getUUID()));
+             patcher.accept(b);
+             NativeBridgeFfi.setEntityMetadata(b.build());
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -872,8 +869,7 @@ public final class EntityBridge {
+                     .setAdd(add)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -901,8 +897,7 @@ public final class EntityBridge {
+                 }
+                 return Collections.unmodifiableList(list);
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -924,8 +919,7 @@ public final class EntityBridge {
+                 }
+                 return null;
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -942,8 +936,7 @@ public final class EntityBridge {
+                     .setAdd(add)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -965,8 +958,7 @@ public final class EntityBridge {
+                     );
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -986,8 +978,7 @@ public final class EntityBridge {
+                         .build()
+                 );
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1013,8 +1004,7 @@ public final class EntityBridge {
+                 }
+                 setAbsorptionBypassClamp(handle, (float) Math.max(0.0, res.getAbsorption()));
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1031,8 +1021,7 @@ public final class EntityBridge {
+                     .setHealth(health)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1051,8 +1040,7 @@ public final class EntityBridge {
+                     .setBaseValue(maxHealth)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1071,8 +1059,7 @@ public final class EntityBridge {
+                     .setAbsorption(absorption)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1095,8 +1082,7 @@ public final class EntityBridge {
+                 }
+             }
+             NativeBridgeFfi.damageEntity(req.build());
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1113,8 +1099,7 @@ public final class EntityBridge {
+                     .setOffHand(offHand)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1147,8 +1132,7 @@ public final class EntityBridge {
+                     ));
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1174,8 +1158,7 @@ public final class EntityBridge {
+                     )
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1192,8 +1175,7 @@ public final class EntityBridge {
+                     .setEffectType(type.getKey().asString())
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1205,8 +1187,7 @@ public final class EntityBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.clearPotionEffects(BridgeUtils.convertUuid(handle.getUUID()));
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1264,8 +1245,7 @@ public final class EntityBridge {
+                 }
+                 inst.addTransientModifier(new AttributeModifier(key, mod.getAmount(), protoToOperation(mod.getOperation())));
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1285,8 +1265,7 @@ public final class EntityBridge {
+                     .setBaseValue(baseValue)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1317,8 +1296,7 @@ public final class EntityBridge {
+                     .setRemove(remove)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1339,8 +1317,7 @@ public final class EntityBridge {
+                     .setRemove(true)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] EntityBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EventBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EventBridge.java
 index d5c554ce2fa08d1b0b1ff58347545dd34f8d5398..66a7bbda59ea4c7baacaf71daba4534bda33b2b9 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/EventBridge.java
@@ -1376,7 +1752,7 @@ index 0000000000000000000000000000000000000000..89d8e280b3db283768758e0f6cdfed58
 +    }
 +}
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
-index 51f7b4f1afcf91abafebf276db88fa342a722dc0..3e0d394ddf2c876c273bae9f266afd4da9641d0b 100644
+index 51f7b4f1afcf91abafebf276db88fa342a722dc0..5f87e1d97d5d8e7cbcc77df7aa0c3f5498188c60 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/HeadlessPaperServer.java
 @@ -55,7 +55,7 @@ import org.bukkit.craftbukkit.CraftServer;
@@ -1408,7 +1784,29 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..3e0d394ddf2c876c273bae9f266afd4d
      }
  
      private static boolean isInternalHostVmArg(String arg) {
-@@ -302,6 +315,9 @@ public final class HeadlessPaperServer {
+@@ -149,7 +162,9 @@ public final class HeadlessPaperServer {
+         try {
+             System.clearProperty("jdk.attach.allowAttachSelf");
+             System.clearProperty("net.bytebuddy.experimental");
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) {
++            LOGGER.log(Level.WARNING, "[PatchBukkit] Failed to sanitize runtime system properties", t);
++        }
+ 
+         try {
+             java.lang.management.RuntimeMXBean runtimeBean = java.lang.management.ManagementFactory.getRuntimeMXBean();
+@@ -179,7 +194,9 @@ public final class HeadlessPaperServer {
+                 agentProps.remove("sun.jvm.args");
+                 agentProps.remove("sun.jvm.flags");
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) {
++            LOGGER.log(Level.WARNING, "[PatchBukkit] Failed to sanitize agent system properties", t);
++        }
+     }
+ 
+     /** @return the booted server, or {@code null} if {@link #boot} was not (successfully) called. */
+@@ -302,6 +319,9 @@ public final class HeadlessPaperServer {
          setMainThread(Thread.currentThread());
          patchTickThread();
          WorldBridge.patch();
@@ -1418,7 +1816,7 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..3e0d394ddf2c876c273bae9f266afd4d
          EntityBridge.patch();
          PlayerBridge.patch();
          InventoryBridge.patch();
-@@ -309,6 +325,7 @@ public final class HeadlessPaperServer {
+@@ -309,6 +329,7 @@ public final class HeadlessPaperServer {
          EventBridge.patch();
          CommandBridge.patch();
          BridgePatcher.applyAll();
@@ -1426,7 +1824,7 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..3e0d394ddf2c876c273bae9f266afd4d
          sanitizeRuntimeEnvironment();
          root = root.toAbsolutePath();
          pluginsDir = pluginsDir.toAbsolutePath();
-@@ -331,6 +348,7 @@ public final class HeadlessPaperServer {
+@@ -331,6 +352,7 @@ public final class HeadlessPaperServer {
          org.bukkit.craftbukkit.Main.useConsole = false;
          org.bukkit.craftbukkit.Main.useJline = false;
          SharedConstants.tryDetectVersion();
@@ -1434,7 +1832,7 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..3e0d394ddf2c876c273bae9f266afd4d
          PluginInitializerManager.load(options);
          Bootstrap.bootStrap();
          Bootstrap.validate();
-@@ -341,7 +359,7 @@ public final class HeadlessPaperServer {
+@@ -341,7 +363,7 @@ public final class HeadlessPaperServer {
  
          File universe = (File) options.valueOf("world-dir");
          Services services = Services.create(
@@ -1443,6 +1841,215 @@ index 51f7b4f1afcf91abafebf276db88fa342a722dc0..3e0d394ddf2c876c273bae9f266afd4d
              universe,
              root.resolve("usercache.json").toFile(),
              options
+diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/InventoryBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/InventoryBridge.java
+index 356ca8dac4320fac62126cc2f0a0c69824aba8c4..c71c2a22c81ec414ab9f84b9c31ef2cb4ab48133 100644
+--- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/InventoryBridge.java
++++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/InventoryBridge.java
+@@ -172,7 +172,7 @@ public final class InventoryBridge {
+             if (HeadlessPaperServer.get() != null) {
+                 return HeadlessPaperServer.get().registryAccess();
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+         return RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+     }
+ 
+@@ -196,11 +196,11 @@ public final class InventoryBridge {
+                             ByteArrayInputStream cbais = new ByteArrayInputStream(proto.getCustomData().toByteArray());
+                             DataInputStream cdis = new DataInputStream(cbais);
+                             nms.set(DataComponents.CUSTOM_DATA, CustomData.of(NbtIo.read(cdis)));
+-                        } catch (Throwable ignored) {}
++                        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+                     }
+                     return nms;
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+         }
+         try {
+             String keyStr = proto.getType().startsWith("minecraft:") ? proto.getType() : "minecraft:" + proto.getType();
+@@ -216,7 +216,7 @@ public final class InventoryBridge {
+                     DataInputStream dis = new DataInputStream(byteIn);
+                     customDataTag = NbtIo.read(dis);
+                     nms.set(DataComponents.CUSTOM_DATA, CustomData.of(customDataTag));
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+             }
+             if (proto.getDamage() > 0
+                     || !proto.getCustomName().isEmpty()
+@@ -284,7 +284,7 @@ public final class InventoryBridge {
+                     DataOutputStream dos = new DataOutputStream(baos);
+                     NbtIo.write(customData.copyTag(), dos);
+                     builder.setCustomData(ByteString.copyFrom(baos.toByteArray()));
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+             }
+             try {
+                 HolderLookup.Provider lookup = getRegistryLookup();
+@@ -298,7 +298,7 @@ public final class InventoryBridge {
+                     NbtIo.write(compound, dos);
+                     builder.setItemNbt(ByteString.copyFrom(baos.toByteArray()));
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+             org.bukkit.inventory.ItemStack bukkit = CraftItemStack.asBukkitMirror(stack);
+             if (bukkit.hasItemMeta()) {
+                 ItemMeta meta = bukkit.getItemMeta();
+@@ -319,7 +319,7 @@ public final class InventoryBridge {
+                     }
+                 }
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+         return builder.build();
+     }
+ 
+@@ -362,8 +362,7 @@ public final class InventoryBridge {
+             if (res.hasOffHand()) {
+                 inv.equipment.set(EquipmentSlot.OFFHAND, protoToNms(res.getOffHand()));
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -384,8 +383,7 @@ public final class InventoryBridge {
+             for (int i = 0; i < limit; i++) {
+                 ec.setItem(i, protoToNms(res.getItems(i)));
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -403,13 +401,13 @@ public final class InventoryBridge {
+             if (ownerObj instanceof net.minecraft.world.entity.player.Player p) {
+                 return p.getUUID();
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+         try {
+             org.bukkit.inventory.InventoryHolder holder = container.getOwner();
+             if (holder instanceof org.bukkit.entity.Player p) {
+                 return p.getUniqueId();
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); }
+         return null;
+     }
+ 
+@@ -428,8 +426,7 @@ public final class InventoryBridge {
+                     .setItem(nmsToProto(stack))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -443,8 +440,7 @@ public final class InventoryBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.clearPlayerEnderChest(BridgeUtils.convertUuid(uuid));
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -468,8 +464,7 @@ public final class InventoryBridge {
+                         .build()
+                 );
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -487,8 +482,7 @@ public final class InventoryBridge {
+                     .setItem(nmsToProto(stack))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -505,8 +499,7 @@ public final class InventoryBridge {
+                     .setSlot(slot)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -518,8 +511,7 @@ public final class InventoryBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.clearPlayerInventory(BridgeUtils.convertUuid(uuid));
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -540,8 +532,7 @@ public final class InventoryBridge {
+                     .setItem(nmsToProto(nms))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -599,8 +590,7 @@ public final class InventoryBridge {
+                         .build()
+                 );
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -644,8 +634,7 @@ public final class InventoryBridge {
+             if (proto != null) {
+                 return CraftItemStack.asBukkitCopy(protoToNms(proto));
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -671,8 +660,7 @@ public final class InventoryBridge {
+                     .setItem(nmsToProto(nms))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -694,8 +682,7 @@ public final class InventoryBridge {
+                         .build()
+                 );
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] InventoryBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/JdbcBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/JdbcBridge.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..92cce796f0164e6d31d48693396b2eac081d6efe
@@ -1535,7 +2142,7 @@ index 0000000000000000000000000000000000000000..92cce796f0164e6d31d48693396b2eac
 +    }
 +}
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PlayerBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PlayerBridge.java
-index 67a14ef5e215b2f96349e952a9c1a2668cc256ea..9c858669476ed27ed5d25b9e7b9655fc7eaaca10 100644
+index 67a14ef5e215b2f96349e952a9c1a2668cc256ea..387f4507e35c0a937ff4be04fa9b1754862dd17e 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PlayerBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PlayerBridge.java
 @@ -227,6 +227,12 @@ public final class PlayerBridge {
@@ -1551,7 +2158,204 @@ index 67a14ef5e215b2f96349e952a9c1a2668cc256ea..9c858669476ed27ed5d25b9e7b9655fc
                  .visit(Advice.to(OnGetCompassTargetAdvice.class).on(
                      ElementMatchers.named("getCompassTarget").and(ElementMatchers.takesNoArguments())
                  ))
-@@ -773,12 +779,19 @@ public final class PlayerBridge {
+@@ -399,8 +405,7 @@ public final class PlayerBridge {
+                 foodData.setSaturation(res.getSaturation());
+                 foodData.exhaustionLevel = res.getExhaustion();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -417,8 +422,7 @@ public final class PlayerBridge {
+                     .setFoodLevel(foodLevel)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -435,8 +439,7 @@ public final class PlayerBridge {
+                     .setSaturation(saturation)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -453,8 +456,7 @@ public final class PlayerBridge {
+                     .setExhaustion(exhaustion)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -471,8 +473,7 @@ public final class PlayerBridge {
+                 GameType gt = GameType.byId(res.getGamemode());
+                 sp.gameMode.changeGameModeForPlayer(gt);
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -489,8 +490,7 @@ public final class PlayerBridge {
+                     .setGamemode(mode.getValue())
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -507,8 +507,7 @@ public final class PlayerBridge {
+                 sp.experienceProgress = res.getProgress();
+                 sp.totalExperience = res.getTotalExperience();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -527,8 +526,7 @@ public final class PlayerBridge {
+                     .setTotalExperience(sp.totalExperience)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -554,8 +552,7 @@ public final class PlayerBridge {
+                     ab.setWalkingSpeed(res.getWalkSpeed());
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -583,8 +580,7 @@ public final class PlayerBridge {
+                     )
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -602,8 +598,7 @@ public final class PlayerBridge {
+                 sp.setSwimming(res.getIsSwimming());
+                 sp.setSharedFlag(7, res.getIsGliding());
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -620,8 +615,7 @@ public final class PlayerBridge {
+                     .setSneaking(sneaking)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -638,8 +632,7 @@ public final class PlayerBridge {
+                     .setSprinting(sprinting)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -652,8 +645,7 @@ public final class PlayerBridge {
+             if (human.isOp() != isOp) {
+                 human.setOp(isOp);
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(prev);
+         }
+     }
+@@ -668,8 +660,7 @@ public final class PlayerBridge {
+             if (res != null && human.isOp() != res.getIsOp()) {
+                 human.setOp(res.getIsOp());
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -686,8 +677,7 @@ public final class PlayerBridge {
+                     .setIsOp(isOp)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -704,8 +694,7 @@ public final class PlayerBridge {
+             if (res != null) {
+                 return res.getPing();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return currentPing;
+@@ -722,8 +711,7 @@ public final class PlayerBridge {
+                 int port = res.getPort() > 0 && res.getPort() <= 65535 ? res.getPort() : 0;
+                 return InetSocketAddress.createUnresolved(res.getAddress(), port);
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -739,8 +727,7 @@ public final class PlayerBridge {
+             if (res != null && !res.getClientBrand().isEmpty()) {
+                 return res.getClientBrand();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -767,18 +754,24 @@ public final class PlayerBridge {
+                     .setMessage(legacy)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
          }
      }
  
@@ -1572,7 +2376,345 @@ index 67a14ef5e215b2f96349e952a9c1a2668cc256ea..9c858669476ed27ed5d25b9e7b9655fc
          }
          SYNCING.set(true);
          try {
-@@ -1747,6 +1760,13 @@ public final class PlayerBridge {
+@@ -788,8 +781,7 @@ public final class PlayerBridge {
+                     .setMessage(message)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -814,8 +806,7 @@ public final class PlayerBridge {
+                     )
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -840,8 +831,7 @@ public final class PlayerBridge {
+             } else {
+                 player.resetPlayerWeather();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -859,8 +849,7 @@ public final class PlayerBridge {
+                     .setRelative(relative)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -872,8 +861,7 @@ public final class PlayerBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.resetPlayerTime(BridgeUtils.convertUuid(sp.getUUID()));
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -890,8 +878,7 @@ public final class PlayerBridge {
+                     .setWeather(weather == WeatherType.DOWNFALL ? 1 : 0)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -903,8 +890,7 @@ public final class PlayerBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.resetPlayerWeather(BridgeUtils.convertUuid(sp.getUUID()));
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -922,8 +908,7 @@ public final class PlayerBridge {
+                 req.setX(loc.getBlockX()).setY(loc.getBlockY()).setZ(loc.getBlockZ());
+             }
+             NativeBridgeFfi.playerSleep(req.build());
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -940,8 +925,7 @@ public final class PlayerBridge {
+                 req.setTargetUuid(BridgeUtils.convertUuid(target.getUniqueId()));
+             }
+             NativeBridgeFfi.setSpectatorTarget(req.build());
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -962,8 +946,7 @@ public final class PlayerBridge {
+                     .setData(ByteString.copyFrom(message))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -990,8 +973,7 @@ public final class PlayerBridge {
+                 }
+                 return res.getIsOnCooldown() ? Math.max(1, fallback) : 0;
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1014,8 +996,7 @@ public final class PlayerBridge {
+             if (res != null) {
+                 return res.getIsOnCooldown();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1034,8 +1015,7 @@ public final class PlayerBridge {
+                     .setDurationTicks(ticks)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1058,8 +1038,7 @@ public final class PlayerBridge {
+                     .setFadeOut(fadeOut)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1071,8 +1050,7 @@ public final class PlayerBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.resetTitle(BridgeUtils.convertUuid(sp.getUUID()));
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1089,8 +1067,7 @@ public final class PlayerBridge {
+                     .setMessage(message)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1112,8 +1089,7 @@ public final class PlayerBridge {
+                     .setDisplayName(name != null ? name : player.getName())
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1136,8 +1112,7 @@ public final class PlayerBridge {
+                     .setListName(name != null ? name : player.getName())
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1161,8 +1136,7 @@ public final class PlayerBridge {
+                     .setFooter(footer != null ? footer : "")
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1222,8 +1196,7 @@ public final class PlayerBridge {
+                     .setSeed(seed)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1259,8 +1232,7 @@ public final class PlayerBridge {
+                     .setSeed(seed)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1278,8 +1250,7 @@ public final class PlayerBridge {
+                     .setCategory(category != null ? category.name() : "")
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1318,8 +1289,7 @@ public final class PlayerBridge {
+                     .setData(ByteString.copyFrom(encodedData))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1342,8 +1312,7 @@ public final class PlayerBridge {
+                     .setBlockState(stateStr)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1381,8 +1350,7 @@ public final class PlayerBridge {
+                 req.setPackId(BridgeUtils.convertUuid(packId));
+             }
+             NativeBridgeFfi.sendResourcePack(req.build());
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1414,8 +1382,7 @@ public final class PlayerBridge {
+                 }
+             }
+             NativeBridgeFfi.setRespawnPoint(req.build());
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1430,8 +1397,7 @@ public final class PlayerBridge {
+             if (res != null && !res.getLocale().isEmpty()) {
+                 return res.getLocale();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1445,7 +1411,7 @@ public final class PlayerBridge {
+             if (parsed != null && !parsed.getLanguage().isEmpty()) {
+                 return parsed;
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); }
+         return fallback;
+     }
+ 
+@@ -1459,8 +1425,7 @@ public final class PlayerBridge {
+             if (vec != null && (vec.getX() != 0.0 || vec.getY() != 0.0 || vec.getZ() != 0.0)) {
+                 return new Location(player.getWorld(), vec.getX(), vec.getY(), vec.getZ());
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1476,8 +1441,7 @@ public final class PlayerBridge {
+             if (protoLoc != null && protoLoc.hasPosition()) {
+                 return BridgeUtils.convertLocation(protoLoc);
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1490,8 +1454,7 @@ public final class PlayerBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.updateInventory(BridgeUtils.convertUuid(sp.getUUID()));
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1503,8 +1466,7 @@ public final class PlayerBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.sendHealthUpdate(BridgeUtils.convertUuid(sp.getUUID()));
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1550,7 +1512,7 @@ public final class PlayerBridge {
+                     io.papermc.paper.adventure.PaperAdventure.asAdventure(bar.getName())
+                 );
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); }
+         return "";
+     }
+ 
+@@ -1570,8 +1532,7 @@ public final class PlayerBridge {
+                     .setFlags(bossBarFlagsToProto(bar))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] PlayerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1747,6 +1708,13 @@ public final class PlayerBridge {
          }
      }
  
@@ -1587,7 +2729,7 @@ index 67a14ef5e215b2f96349e952a9c1a2668cc256ea..9c858669476ed27ed5d25b9e7b9655fc
          @Advice.OnMethodExit
          public static void onExit(@Advice.This CraftPlayer player, @Advice.Argument(1) String message) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
-index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735fcfcf1a4d 100644
+index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..78215f73f46cc6ae2ef8c15588ca964224d0231c 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PumpkinDedicatedServer.java
 @@ -31,7 +31,6 @@ import net.minecraft.world.level.storage.LevelData;
@@ -1598,7 +2740,15 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735f
  import patchbukkit.bridge.NativeBridgeFfi;
  import patchbukkit.common.EmptyRequest;
  import patchbukkit.world.GetWorldInfoRequest;
-@@ -59,9 +58,12 @@ public final class PumpkinDedicatedServer {
+@@ -46,6 +45,7 @@ import patchbukkit.world.GetWorldsResponse;
+  * see the authentic Paper server type rather than a wrapper subclass.
+  */
+ public final class PumpkinDedicatedServer {
++    private static final java.util.logging.Logger LOGGER = java.util.logging.Logger.getLogger("PatchBukkit");
+ 
+     private PumpkinDedicatedServer() {}
+ 
+@@ -59,9 +59,12 @@ public final class PumpkinDedicatedServer {
          server.setUsesAuthentication(settings.getProperties().onlineMode);
          server.setPreventProxyConnections(settings.getProperties().preventProxyConnections);
  
@@ -1613,17 +2763,27 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735f
          );
          io.papermc.paper.command.brigadier.PaperCommands.INSTANCE.setValid();
  
-@@ -74,7 +76,7 @@ public final class PumpkinDedicatedServer {
+@@ -74,9 +77,10 @@ public final class PumpkinDedicatedServer {
          try {
              Field field = org.bukkit.craftbukkit.CraftServer.class.getDeclaredField("bukkitVersion");
              field.setAccessible(true);
 -            field.set(server.server, "26.3-R0.1-SNAPSHOT");
 +            field.set(server.server, "26.4.1-R0.1-SNAPSHOT");
              server.server.minimumAPI = org.bukkit.craftbukkit.util.ApiVersion.FLATTENING;
-         } catch (Throwable ignored) {
+-        } catch (Throwable ignored) {
++        } catch (Throwable t) {
++            LOGGER.log(java.util.logging.Level.WARNING, "[PatchBukkit] Failed to set CraftServer bukkitVersion/minimumAPI fields", t);
          }
-@@ -96,10 +98,6 @@ public final class PumpkinDedicatedServer {
-             } catch (Throwable ignored) {}
+ 
+         // Hydrate authentic Pumpkin server configuration if the native bridge is live.
+@@ -93,13 +97,11 @@ public final class PumpkinDedicatedServer {
+                     }
+                     ServerBridge.syncServerInfoFromPumpkin(server.server);
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) {
++                LOGGER.log(java.util.logging.Level.WARNING, "[PatchBukkit] Failed to hydrate server info from Pumpkin", t);
++            }
          }
  
 -        SpigotConfig.init((java.io.File) server.options.valueOf("spigot-settings"));
@@ -1633,7 +2793,17 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735f
          // Initialize ServerConnectionListener with a dummy bound channel so packet libraries
          // (such as PacketEvents / ProtocolLib) see isServerBound() == true and inject their
          // ServerChannelHandler into the server channel pipeline.
-@@ -169,7 +167,11 @@ public final class PumpkinDedicatedServer {
+@@ -118,7 +120,8 @@ public final class PumpkinDedicatedServer {
+                     chList.add(serverChannel.newSucceededFuture());
+                 }
+             }
+-        } catch (Throwable ignored) {
++        } catch (Throwable t) {
++            LOGGER.log(java.util.logging.Level.WARNING, "[PatchBukkit] Failed to inject dummy server channel into ServerConnectionListener", t);
+         }
+     }
+ 
+@@ -169,7 +172,11 @@ public final class PumpkinDedicatedServer {
          );
          ServerLevel createdLevel = server.getLevel(dimKey);
          if (createdLevel != null && createdLevel.getWorld() != null) {
@@ -1646,7 +2816,29 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735f
              new org.bukkit.event.world.WorldLoadEvent(createdLevel.getWorld()).callEvent();
          }
      }
-@@ -220,11 +222,13 @@ public final class PumpkinDedicatedServer {
+@@ -178,7 +185,9 @@ public final class PumpkinDedicatedServer {
+         GetWorldsResponse response = null;
+         try {
+             response = NativeBridgeFfi.getWorlds(EmptyRequest.getDefaultInstance());
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) {
++            LOGGER.log(java.util.logging.Level.WARNING, "[PatchBukkit] NativeBridgeFfi.getWorlds failed; falling back to the shadow overworld", t);
++        }
+ 
+         if (response == null || response.getWorldUuidsList().isEmpty()) {
+             createShadowOverworld(server);
+@@ -194,7 +203,9 @@ public final class PumpkinDedicatedServer {
+                 if (res != null) {
+                     worldInfos.add(new PumpkinWorldInfo(UUID.fromString(u.getValue()), res));
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) {
++                LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] NativeBridgeFfi.getWorldInfo failed for a world", t);
++            }
+         }
+ 
+         if (worldInfos.isEmpty()) {
+@@ -220,11 +231,13 @@ public final class PumpkinDedicatedServer {
              }
          }
  
@@ -1662,7 +2854,7 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735f
                  overworld.uuid,
                  World.Environment.NORMAL,
                  LevelStem.OVERWORLD,
-@@ -266,7 +270,7 @@ public final class PumpkinDedicatedServer {
+@@ -266,7 +279,7 @@ public final class PumpkinDedicatedServer {
                  dimType = overworldType;
              }
  
@@ -1671,7 +2863,7 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..a3e8d27aa4b152fe62969b67c24d735f
              createPumpkinLevel(
                  server,
                  name,
-@@ -291,6 +295,20 @@ public final class PumpkinDedicatedServer {
+@@ -291,6 +304,20 @@ public final class PumpkinDedicatedServer {
          }
      }
  
@@ -1727,14 +2919,16 @@ index 143c6b4d387ef825b10763f1818843807cd2331c..e60676399fee3d1acf888199fceef5aa
      }
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1960d44c86630988b55445f1022d98ff6ee6eb20
+index 0000000000000000000000000000000000000000..21f2a2e7d71702a157a4364878ef7640b86b4bfd
 --- /dev/null
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,142 @@
 +package org.patchbukkit.bootstrap;
 +
 +import com.google.protobuf.ByteString;
 +import java.util.Collections;
++import java.util.logging.Level;
++import java.util.logging.Logger;
 +import java.util.WeakHashMap;
 +import java.util.Map;
 +import net.bytebuddy.asm.Advice;
@@ -1756,6 +2950,7 @@ index 0000000000000000000000000000000000000000..1960d44c86630988b55445f1022d98ff
 +
 +/** Bridges directly accessed NMS section palettes without patching any plugin classes. */
 +public final class SectionBridge {
++    private static final Logger LOGGER = Logger.getLogger("PatchBukkit");
 +    private static final Map<LevelChunkSection, SectionRef> SECTIONS = Collections.synchronizedMap(new WeakHashMap<>());
 +    private record SectionRef(Level level, int chunkX, int chunkZ, int index) {}
 +
@@ -1780,7 +2975,9 @@ index 0000000000000000000000000000000000000000..1960d44c86630988b55445f1022d98ff
 +                    SECTIONS.put(sections[i], new SectionRef(level, x, z, i));
 +                }
 +            }
-+        } catch (Throwable ignored) {}
++        } catch (Throwable t) {
++            LOGGER.log(Level.WARNING, "[PatchBukkit] Failed to track LevelChunk sections (section bridging degraded)", t);
++        }
 +    }
 +
 +    private static SectionRef ref(LevelChunkSection section) {
@@ -1799,7 +2996,10 @@ index 0000000000000000000000000000000000000000..1960d44c86630988b55445f1022d98ff
 +            var result = NativeBridgeFfi.getBiomeId(patchbukkit.world.GetBiomeIdRequest.newBuilder()
 +                .setBiome(key.identifier().toString()).build());
 +            return result != null && result.getFound() ? result.getId() : -1;
-+        } catch (Throwable ignored) { return -1; }
++        } catch (Throwable t) {
++            LOGGER.log(Level.FINE, "[PatchBukkit] NativeBridgeFfi.getBiomeId failed", t);
++            return -1;
++        }
 +    }
 +
 +    private static void setBiome(SectionRef ref, int x, int y, int z, Holder<Biome> biome) {
@@ -1815,7 +3015,9 @@ index 0000000000000000000000000000000000000000..1960d44c86630988b55445f1022d98ff
 +            NativeBridgeFfi.setChunkSection(SetChunkSectionRequest.newBuilder().setWorldUuid(uuid)
 +                .setChunkX(ref.chunkX).setChunkZ(ref.chunkZ).setSectionIndex(ref.index).setNotify(true)
 +                .setData(ChunkSectionData.newBuilder().setBiomes(ByteString.copyFrom(biomes))).build());
-+        } catch (Throwable ignored) {}
++        } catch (Throwable t) {
++            LOGGER.log(Level.FINE, "[PatchBukkit] Failed to sync chunk section biome to Pumpkin", t);
++        }
 +    }
 +
 +    public static final class GetBlockAdvice {
@@ -1864,10 +3066,150 @@ index 0000000000000000000000000000000000000000..1960d44c86630988b55445f1022d98ff
 +    }
 +}
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/ServerBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/ServerBridge.java
-index e42bd42baf2786ecfb284f5b97231587737a72fa..3fb047998bb90eac3bcb916b891219733831c5c8 100644
+index e42bd42baf2786ecfb284f5b97231587737a72fa..f761b4fbe156dcee7d7ccde986175dcfcd74cbe7 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/ServerBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/ServerBridge.java
-@@ -471,14 +471,18 @@ public final class ServerBridge {
+@@ -258,8 +258,7 @@ public final class ServerBridge {
+                     } catch (IllegalArgumentException ignored) {}
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -271,8 +270,7 @@ public final class ServerBridge {
+             NativeBridgeFfi.setServerMotd(
+                 SetServerMotdRequest.newBuilder().setMotd(motd).build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -289,8 +287,7 @@ public final class ServerBridge {
+             NativeBridgeFfi.setServerMaxPlayers(
+                 SetServerMaxPlayersRequest.newBuilder().setMaxPlayers(maxPlayers).build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -302,8 +299,7 @@ public final class ServerBridge {
+             NativeBridgeFfi.setServerWhitelist(
+                 SetServerWhitelistRequest.newBuilder().setEnabled(enabled).build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -315,8 +311,7 @@ public final class ServerBridge {
+             NativeBridgeFfi.setServerWhitelistEnforced(
+                 SetServerWhitelistEnforcedRequest.newBuilder().setEnforced(enforced).build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -328,8 +323,7 @@ public final class ServerBridge {
+             NativeBridgeFfi.setServerIdleTimeout(
+                 SetServerIdleTimeoutRequest.newBuilder().setTimeoutMinutes(timeoutMinutes).build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -341,8 +335,7 @@ public final class ServerBridge {
+             NativeBridgeFfi.setServerDefaultGamemode(
+                 SetServerDefaultGamemodeRequest.newBuilder().setGamemode(mode.name()).build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -358,8 +351,7 @@ public final class ServerBridge {
+                     .setPermission(permission != null ? permission : "")
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -372,8 +364,7 @@ public final class ServerBridge {
+             if (res != null && res.getTpsCount() >= 3) {
+                 return new double[] { res.getTps(0), res.getTps(1), res.getTps(2) };
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -387,8 +378,7 @@ public final class ServerBridge {
+             if (res != null && res.getAverageTickTime() > 0.0) {
+                 return res.getAverageTickTime();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -399,8 +389,7 @@ public final class ServerBridge {
+         SYNCING.set(true);
+         try {
+             NativeBridgeFfi.saveAllWorlds(EmptyRequest.getDefaultInstance());
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -412,8 +401,7 @@ public final class ServerBridge {
+             NativeBridgeFfi.shutdownServer(
+                 ShutdownServerRequest.newBuilder().setSave(true).setMessage("Server shutting down").build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -428,8 +416,7 @@ public final class ServerBridge {
+                     .setFrozen(manager.isFrozen())
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -453,8 +440,7 @@ public final class ServerBridge {
+             if (res != null && res.getSuccess() && res.hasWorldUuid()) {
+                 return BridgeUtils.convertUuid(res.getWorldUuid());
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return null;
+@@ -471,14 +457,18 @@ public final class ServerBridge {
                  f.setAccessible(true);
                  SERVER_LEVEL_UUID_FIELD = f;
              }
@@ -1887,7 +3229,136 @@ index e42bd42baf2786ecfb284f5b97231587737a72fa..3fb047998bb90eac3bcb916b89121973
          SYNCING.set(true);
          try {
              NativeBridgeFfi.unloadWorld(
-@@ -934,8 +938,17 @@ public final class ServerBridge {
+@@ -488,8 +478,7 @@ public final class ServerBridge {
+                     .setSave(save)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -508,8 +497,7 @@ public final class ServerBridge {
+                 }
+                 return ops;
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -529,8 +517,7 @@ public final class ServerBridge {
+                 }
+                 return list;
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -552,8 +539,7 @@ public final class ServerBridge {
+                 }
+                 return ips;
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -581,8 +567,7 @@ public final class ServerBridge {
+                     .setRemove(remove)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -609,8 +594,7 @@ public final class ServerBridge {
+                     .setRemove(remove)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -676,8 +660,7 @@ public final class ServerBridge {
+                 entries.add(new UserBanListEntry(nameAndId, created, source, expires, reason));
+             }
+             replaceStoredListEntries(userList, entries);
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -698,7 +681,7 @@ public final class ServerBridge {
+             if (cached != null && cached.getUniqueId() != null) {
+                 return new NameAndId(cached.getUniqueId(), cached.getName() != null ? cached.getName() : target);
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); }
+         return NameAndId.createOffline(target);
+     }
+ 
+@@ -731,8 +714,7 @@ public final class ServerBridge {
+                 entries.add(new IpBanListEntry(target, created, source, expires, reason));
+             }
+             replaceStoredListEntries(ipList, entries);
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -755,8 +737,7 @@ public final class ServerBridge {
+                 }
+                 return false;
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -780,8 +761,7 @@ public final class ServerBridge {
+                 }
+                 return false;
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -801,8 +781,7 @@ public final class ServerBridge {
+                     .setIsOp(isOp)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -820,8 +799,7 @@ public final class ServerBridge {
+                     .setWhitelisted(whitelisted)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] ServerBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -934,8 +912,17 @@ public final class ServerBridge {
          }
  
          @Advice.OnMethodExit
@@ -1921,9 +3392,18 @@ index 4eb21d09d814358fd57d1ca5c1b74c0366f25fc4..8e308fe3262d2ef97b32c8775e32434a
   * <p>Allows PatchBukkit's worker thread and test execution threads to be recognized as
   * valid primary tick threads by Paper's main-thread assertions.
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
-index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514985e2fac 100644
+index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..fab5fb7aa7c984eb87650df8fce516709b4a8238 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/WorldBridge.java
+@@ -475,7 +475,7 @@ public final class WorldBridge {
+             if (res != null && !res.getBlockState().isEmpty()) {
+                 return parseBlockState(res.getBlockState());
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
+ 
+         return Blocks.AIR.defaultBlockState();
+     }
 @@ -539,7 +539,9 @@ public final class WorldBridge {
  
      private static LevelChunk newChunk(ServerLevel level, int x, int z) {
@@ -1946,13 +3426,266 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514
 +                    var response = NativeBridgeFfi.refreshChunk(patchbukkit.world.RefreshChunkRequest.newBuilder()
 +                        .setWorldUuid(BridgeUtils.convertUuid(world.getUID())).setChunkX(x).setChunkZ(z).build());
 +                    return response != null && response.getSuccess();
-+                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
 +            }
 +            return true;
          }
  
          @RuntimeType
-@@ -1857,6 +1867,20 @@ public final class WorldBridge {
+@@ -1024,7 +1034,7 @@ public final class WorldBridge {
+                 if (org.bukkit.Bukkit.getServer() != null) {
+                     return org.bukkit.Bukkit.getServer().getViewDistance();
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
+             return 10;
+         }
+ 
+@@ -1044,7 +1054,7 @@ public final class WorldBridge {
+                 if (org.bukkit.Bukkit.getServer() != null) {
+                     return org.bukkit.Bukkit.getServer().getSimulationDistance();
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
+             return 10;
+         }
+ 
+@@ -1193,7 +1203,7 @@ public final class WorldBridge {
+                     }
+                     return Collections.unmodifiableCollection(set);
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
+             return Collections.emptySet();
+         }
+     }
+@@ -1213,8 +1223,7 @@ public final class WorldBridge {
+                 world.setThundering(res.getIsThundering());
+                 world.setPVP(res.getPvp());
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1231,8 +1240,7 @@ public final class WorldBridge {
+             if (res != null) {
+                 return res.getSeed();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1250,8 +1258,7 @@ public final class WorldBridge {
+             if (res != null) {
+                 return res.getPvp();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1269,8 +1276,7 @@ public final class WorldBridge {
+             if (res != null && !res.getDifficulty().isEmpty()) {
+                 return Difficulty.valueOf(res.getDifficulty().toUpperCase(Locale.ROOT));
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1288,8 +1294,7 @@ public final class WorldBridge {
+             if (res != null) {
+                 return new Location(world, res.getSpawnX(), res.getSpawnY(), res.getSpawnZ(), res.getSpawnAngle(), 0.0f);
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1306,8 +1311,7 @@ public final class WorldBridge {
+                     .setFullTime(world.getFullTime())
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1326,8 +1330,7 @@ public final class WorldBridge {
+                     .setClearWeatherDuration(world.getClearWeatherDuration())
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1345,8 +1348,7 @@ public final class WorldBridge {
+                     .setAngle(angle)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1361,8 +1363,7 @@ public final class WorldBridge {
+                     .setDifficulty(difficulty.name())
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1379,8 +1380,7 @@ public final class WorldBridge {
+                     .setForced(forced)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1394,8 +1394,7 @@ public final class WorldBridge {
+                     .setWorldUuid(BridgeUtils.convertUuid(world.getUID()))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1503,8 +1502,7 @@ public final class WorldBridge {
+                     .setPvp(pvp)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1534,8 +1532,7 @@ public final class WorldBridge {
+                     .setSeed(seed)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1606,8 +1603,7 @@ public final class WorldBridge {
+                     .setData(com.google.protobuf.ByteString.copyFrom(encodedData))
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1635,8 +1631,7 @@ public final class WorldBridge {
+                     .setBreakBlocks(breakBlocks)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1660,8 +1655,7 @@ public final class WorldBridge {
+                     return map.get(rule);
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1683,7 +1677,7 @@ public final class WorldBridge {
+             if (type == Integer.class) {
+                 return (T) Integer.valueOf(Integer.parseInt(raw));
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
+         return fallback;
+     }
+ 
+@@ -1698,8 +1692,7 @@ public final class WorldBridge {
+                     .setValue(value)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1734,8 +1727,7 @@ public final class WorldBridge {
+                     }
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1762,8 +1754,7 @@ public final class WorldBridge {
+                         return holderOpt.get();
+                     }
+                 }
+-            } catch (Throwable ignored) {
+-            } finally {
++            } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+                 SYNCING.set(false);
+             }
+         }
+@@ -1790,8 +1781,7 @@ public final class WorldBridge {
+             if (res != null) {
+                 return res.getY();
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1831,8 +1821,7 @@ public final class WorldBridge {
+                     default -> (byte) Math.max(blockLight, skyLight);
+                 };
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
+@@ -1851,12 +1840,25 @@ public final class WorldBridge {
+                     .setEffectOnly(effectOnly)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
          }
      }
  
@@ -1973,7 +3706,7 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514
      public static BlockEntity getBlockEntityFromPumpkin(Level level, BlockPos pos) {
          if (level == null || pos == null || level.getWorld() == null || !NativeFastPathFfi.isInitialized() || SYNCING.get()) {
              return null;
-@@ -1874,7 +1898,7 @@ public final class WorldBridge {
+@@ -1874,13 +1876,13 @@ public final class WorldBridge {
              );
              if (res != null && res.getExists() && !res.getNbt().isEmpty()) {
                  try (DataInputStream dis = new DataInputStream(new ByteArrayInputStream(res.getNbt().toByteArray()))) {
@@ -1982,7 +3715,24 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514
                      BlockEntity be = BlockEntity.loadStatic(pos, state, tag, level.registryAccess());
                      if (be != null) {
                          be.setLevel(level);
-@@ -1902,7 +1926,7 @@ public final class WorldBridge {
+                         return be;
+                     }
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); }
+             }
+             if (state != null && state.getBlock() instanceof EntityBlock entityBlock) {
+                 BlockEntity be = entityBlock.newBlockEntity(pos, state);
+@@ -1889,8 +1891,7 @@ public final class WorldBridge {
+                     return be;
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return null;
+@@ -1902,7 +1903,7 @@ public final class WorldBridge {
          if (world == null) return;
          SYNCING.set(true);
          try {
@@ -1991,6 +3741,46 @@ index 0e84272477a1683132e503dfcbca0d6ccc46e7a3..4f5eb59ea1dbfc1b1e7bc9646cf23514
              if (nbt == null) return;
              ByteArrayOutputStream baos = new ByteArrayOutputStream();
              try (DataOutputStream dos = new DataOutputStream(baos)) {
+@@ -1918,8 +1919,7 @@ public final class WorldBridge {
+                     .setRemove(false)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1943,8 +1943,7 @@ public final class WorldBridge {
+                 border.setWarningTimeTicks(data.getWarningTime());
+                 border.setWarningDistance(data.getWarningBlocks());
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -1977,8 +1976,7 @@ public final class WorldBridge {
+                     .setBorder(data)
+                     .build()
+             );
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+     }
+@@ -2229,8 +2227,7 @@ public final class WorldBridge {
+                     }
+                 }
+             }
+-        } catch (Throwable ignored) {
+-        } finally {
++        } catch (Throwable t) { LOGGER.log(java.util.logging.Level.FINE, "[PatchBukkit] WorldBridge operation failed", t); } finally {
+             SYNCING.set(false);
+         }
+         return fallback;
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java b/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java
 index 416829123a19f0ec9cd6adafc2e0da7076acd4ad..4b3a3f87968cbacb1b3f85d319f61b83c252e005 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bridge/NativeFastPathFfi.java
@@ -2058,7 +3848,7 @@ index 416829123a19f0ec9cd6adafc2e0da7076acd4ad..4b3a3f87968cbacb1b3f85d319f61b83
  
      /**
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
-index 38ca541c0f6eef25cac33fd2650206455a184bd9..e106d3c90d79b3bea8ac6032a5399df2ed782342 100644
+index 38ca541c0f6eef25cac33fd2650206455a184bd9..6e94ad5fcad056e78fffea4f3514e8fc37dd7b2e 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
 @@ -146,6 +146,9 @@ public class PatchBukkitEventFactory {
@@ -2131,7 +3921,17 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..e106d3c90d79b3bea8ac6032a5399df2
                  case org.bukkit.event.server.ServerCommandEvent sce -> resp.setData(
                      Event.newBuilder().setServerCommand(
                          ServerCommandEvent.newBuilder()
-@@ -3024,7 +3036,7 @@ public class PatchBukkitEventFactory {
+@@ -2548,6 +2560,9 @@ public class PatchBukkitEventFactory {
+             }
+             return instantiateBukkitEvent(clazz, argsList.toArray());
+         } catch (Throwable t) {
++            // Without this log a constructor/argument mismatch in the generic builder
++            // silently drops the event and plugins never see it.
++            LOGGER.log(Level.FINE, "[PatchBukkit] Could not construct generic Bukkit event " + className, t);
+             return null;
+         }
+     }
+@@ -3024,7 +3039,7 @@ public class PatchBukkitEventFactory {
              int protocolVersion,
              org.bukkit.util.CachedServerIcon favicon
          ) {
@@ -2179,7 +3979,7 @@ index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..91735cffb57f8b0fe22d83043f05311e
                                      buf.getBytes(buf.readerIndex(), bytes);
                                      patchbukkit.bridge.NativeBridgeFfi.sendRawPacket(
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
-index 2292831fa7e46b7fac2657f24d6e543ce57877b2..707fffa7dd75b3b0b3417f75f284c91bc9877327 100644
+index 2292831fa7e46b7fac2657f24d6e543ce57877b2..044f581d7167e7e1f9b6d6a9592cae6605fd335f 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 @@ -37,7 +37,8 @@ public final class VirtualChannelManager {
@@ -2192,7 +3992,12 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..707fffa7dd75b3b0b3417f75f284c91b
          try {
              UUID uuid = UUID.fromString(uuidStr);
              net.minecraft.server.level.ServerPlayer sp =
-@@ -49,6 +50,8 @@ public final class VirtualChannelManager {
+@@ -45,10 +46,12 @@ public final class VirtualChannelManager {
+             if (sp != null) {
+                 try {
+                     org.patchbukkit.bootstrap.PlayerBridge.applyOpFromPumpkin(sp.getBukkitEntity(), isOp);
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
              }
          } catch (Throwable t) {
              LOGGER.log(Level.SEVERE, "Failed to register player: " + name, t);
@@ -2221,7 +4026,62 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..707fffa7dd75b3b0b3417f75f284c91b
      ) {
          if (uuid == null) return null;
          net.minecraft.server.level.ServerPlayer existing = serverPlayers.get(uuid);
-@@ -263,16 +279,21 @@ public final class VirtualChannelManager {
+@@ -86,8 +102,7 @@ public final class VirtualChannelManager {
+                                 ds.usesAuthentication(),
+                                 ds.enforceSecureProfile()
+                         ));
+-                    } catch (Throwable ignored) {
+-                    } finally {
++                    } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); } finally {
+                         ch.setSuppressOutboundBridge(false);
+                     }
+                 }
+@@ -145,7 +160,7 @@ public final class VirtualChannelManager {
+                 java.lang.reflect.Field plField = net.minecraft.network.Connection.class.getDeclaredField("packetListener");
+                 plField.setAccessible(true);
+                 plField.set(connection, listener);
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+ 
+             if (dedicatedServer.getConnection() != null && dedicatedServer.getConnection().getConnections() != null) {
+                 dedicatedServer.getConnection().getConnections().add(connection);
+@@ -178,7 +193,7 @@ public final class VirtualChannelManager {
+                             map.put(uuid, serverPlayer);
+                         }
+                     }
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+                 try {
+                     java.lang.reflect.Field byNameField = null;
+                     Class<?> curPl = pl.getClass();
+@@ -200,7 +215,7 @@ public final class VirtualChannelManager {
+                             byName.put(rawName.toLowerCase(java.util.Locale.ROOT), serverPlayer);
+                         }
+                     }
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+             }
+ 
+             serverPlayers.put(uuid, serverPlayer);
+@@ -237,7 +252,7 @@ public final class VirtualChannelManager {
+                         }
+                     }
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+         }
+         return dedicatedServer.getLevel(net.minecraft.world.level.Level.OVERWORLD);
+     }
+@@ -253,7 +268,7 @@ public final class VirtualChannelManager {
+                     int port = info.getPort() > 0 && info.getPort() <= 65535 ? info.getPort() : 54321;
+                     return new java.net.InetSocketAddress(info.getAddress(), port);
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+         }
+         return new java.net.InetSocketAddress("127.0.0.1", 54321);
+     }
+@@ -263,16 +278,21 @@ public final class VirtualChannelManager {
          net.minecraft.server.level.ServerPlayer sp
      ) {
          if (level == null || sp == null) return;
@@ -2240,19 +4100,95 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..707fffa7dd75b3b0b3417f75f284c91b
 +                if (level.getEntity(sp.getUUID()) == null) {
 +                    level.moonrise$getEntityLookup().addNewEntity(sp);
 +                }
-+            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
 +            try {
 +                if (!level.players().contains(sp)) {
 +                    level.players().add(sp);
 +                }
-+            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
 +        } finally {
 +            org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(previous);
 +        }
      }
  
      public static void updatePlayerEntityId(
-@@ -547,8 +568,16 @@ public final class VirtualChannelManager {
+@@ -301,11 +321,11 @@ public final class VirtualChannelManager {
+             if (level.getEntity(sp.getId()) == sp) {
+                 level.removePlayerImmediately(sp, reason);
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+         try {
+             UUID uuid = sp.getUUID();
+             level.players().removeIf(p -> p == sp || (uuid != null && uuid.equals(p.getUUID())));
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+     }
+ 
+     public void movePlayerToWorld(
+@@ -330,14 +350,14 @@ public final class VirtualChannelManager {
+         for (UUID uuid : new java.util.ArrayList<>(serverPlayers.keySet())) {
+             try {
+                 removePlayer(uuid);
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+         }
+         for (PatchBukkitVirtualChannel ch : new java.util.ArrayList<>(channels.values())) {
+             try {
+                 if (ch != null && ch.isOpen()) {
+                     ch.close();
+                 }
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+         }
+         channels.clear();
+         serverPlayers.clear();
+@@ -403,7 +423,7 @@ public final class VirtualChannelManager {
+             }
+             try {
+                 sp.getBukkitEntity().taskScheduler.retire();
+-            } catch (Throwable ignored) {}
++            } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+             if (sp.connection != null && sp.connection.connection != null) {
+                 net.minecraft.server.network.ServerConnectionListener scl = ds.getConnection();
+                 if (scl != null && scl.getConnections() != null) {
+@@ -443,7 +463,7 @@ public final class VirtualChannelManager {
+                             map.remove(uuid);
+                         }
+                     }
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+                 try {
+                     java.lang.reflect.Field byNameField = null;
+                     Class<?> curPl = pl.getClass();
+@@ -465,7 +485,7 @@ public final class VirtualChannelManager {
+                             byName.values().removeIf(p -> p == sp);
+                         }
+                     }
+-                } catch (Throwable ignored) {}
++                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+             }
+         }
+ 
+@@ -492,7 +512,7 @@ public final class VirtualChannelManager {
+             if (!io.papermc.paper.network.ChannelInitializeListenerHolder.getListeners().isEmpty()) {
+                 return true;
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+         try {
+             if (!org.patchbukkit.bootstrap.HeadlessPaperServer.isBooted()) return false;
+             net.minecraft.server.network.ServerConnectionListener scl =
+@@ -514,7 +534,7 @@ public final class VirtualChannelManager {
+                     }
+                 }
+             }
+-        } catch (Throwable ignored) {}
++        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+         return false;
+     }
+ 
+@@ -547,8 +567,16 @@ public final class VirtualChannelManager {
       */
      public void tickChannels() {
          for (PatchBukkitVirtualChannel ch : channels.values()) {
@@ -2271,7 +4207,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..707fffa7dd75b3b0b3417f75f284c91b
              }
          }
      }
-@@ -563,6 +592,11 @@ public final class VirtualChannelManager {
+@@ -563,6 +591,11 @@ public final class VirtualChannelManager {
              net.minecraft.network.ProtocolInfo<net.minecraft.network.protocol.game.ClientGamePacketListener> outboundProtocol,
              net.minecraft.network.Connection connection
      ) {
@@ -2283,7 +4219,7 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..707fffa7dd75b3b0b3417f75f284c91b
          try {
              net.minecraft.server.network.ServerConnectionListener scl = dedicatedServer.getConnection();
              if (scl != null) {
-@@ -643,7 +677,7 @@ public final class VirtualChannelManager {
+@@ -643,7 +676,7 @@ public final class VirtualChannelManager {
              if (channel.pipeline().get("encoder") != null) {
                  channel.pipeline().replace("encoder", "encoder", new net.minecraft.network.PacketEncoder<>(outboundProtocol));
              }
@@ -2292,8 +4228,26 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..707fffa7dd75b3b0b3417f75f284c91b
                  channel.pipeline().replace("packet_handler", "packet_handler", connection);
              }
  
+@@ -657,7 +690,7 @@ public final class VirtualChannelManager {
+                         try {
+                             f.set(handler, bukkitPlayer);
+                             LOGGER.info("[VirtualChannelManager] Bound Player to " + handlerName + "." + f.getName());
+-                        } catch (Throwable ignored) {}
++                        } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+                     }
+                 }
+             }
+@@ -858,7 +891,7 @@ public final class VirtualChannelManager {
+                                     java.lang.reflect.Field jtField = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("justTeleported");
+                                     jtField.setAccessible(true);
+                                     jtField.setBoolean(sp.connection, true);
+-                                } catch (Throwable ignored) {}
++                                } catch (Throwable t) { LOGGER.log(Level.FINE, "[PatchBukkit] VirtualChannelManager operation failed", t); }
+                             }
+                         } else if (LOGGER.isLoggable(Level.FINE) && (n == 1 || n % 1000 == 0)) {
+                             LOGGER.fine("[VirtualChannelManager] Outbound packet decoded & forwarded to PacketEvents: " + n
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
-index 4578528d439c9a4e642655d7553ceb636a28febd..bd4d8c2ab37b093eb294c529817630f6d9f1bb99 100644
+index 4578528d439c9a4e642655d7553ceb636a28febd..5711f6afdfdd7052d1d1699c6112cb5bf2b280b2 100644
 --- a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 +++ b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/HeadlessPaperServerTest.java
 @@ -191,15 +191,46 @@ public class HeadlessPaperServerTest {
@@ -2533,6 +4487,33 @@ index 4578528d439c9a4e642655d7553ceb636a28febd..bd4d8c2ab37b093eb294c529817630f6
      @Test
      void playerCommandPreprocessAndDirectRegistrationWorks() {
          org.bukkit.plugin.Plugin plugin = createMockPlugin("InterceptionPlugin");
+@@ -1010,18 +1205,22 @@ public class HeadlessPaperServerTest {
+             patchbukkit.events.FireEventResponse airClickResp = patchbukkit.events.FireEventResponse.parseFrom(airClickRespBytes);
+             assertFalse(airClickResp.getCancelled(), "RIGHT_CLICK_AIR must not be auto-cancelled when no listener denies item use");
+ 
+-            // 2. PlayerCommandSendEvent must preserve double-slash commands like //wand
++            // 2. PlayerCommandSendEvent must carry the exact command list from Pumpkin,
++            // including double-slash style labels like //wand (no synthetic slash juggling).
+             org.bukkit.event.Event wandEv = org.patchbukkit.events.PatchBukkitEventFactory.createEvent(
+                 patchbukkit.events.Event.newBuilder()
+                     .setPlayerCommandSend(
+                         patchbukkit.events.PlayerCommandSendEvent.newBuilder()
+                             .setPlayerUuid(patchbukkit.common.UUID.newBuilder().setValue(uuid.toString()))
+-                            .setCommand("/wand")
++                            .addCommands("wand")
++                            .addCommands("//wand")
+                     )
+                     .build()
+             );
+-            assertInstanceOf(org.bukkit.event.player.PlayerCommandPreprocessEvent.class, wandEv);
+-            assertEquals("//wand", ((org.bukkit.event.player.PlayerCommandPreprocessEvent) wandEv).getMessage());
++            assertInstanceOf(org.bukkit.event.player.PlayerCommandSendEvent.class, wandEv);
++            org.bukkit.event.player.PlayerCommandSendEvent commandSendEv =
++                (org.bukkit.event.player.PlayerCommandSendEvent) wandEv;
++            assertEquals(java.util.Set.of("wand", "//wand"), commandSendEv.getCommands());
+ 
+             // 3. PlayerDeathEvent preserves keepInventory=true and null deathMessage sets clearDeathMessage
+             org.bukkit.event.Event deathEvRaw = org.patchbukkit.events.PatchBukkitEventFactory.createEvent(
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/WorldNameTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/bootstrap/WorldNameTest.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..19efd2d6a70185c855507b37c91da6850518c6d6
