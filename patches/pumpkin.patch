@@ -2991,7 +2991,7 @@ index 0000000000000000000000000000000000000000..3a4c19e3598f823d7d5dd7dfd7a8430f
 +    Ok(())
 +}
 diff --git a/crates/pumpkin-core/src/server/mod.rs b/crates/pumpkin-core/src/server/mod.rs
-index 49ed915f86b5a3b10c52dbb91408fb86480a7d88..544bca7b357cf5cf6c3878abd4aa6d23f7cea9dc 100644
+index 49ed915f86b5a3b10c52dbb91408fb86480a7d88..8990bc1e1d46b2d16fcd8e5ecaeec0d43d469326 100644
 --- a/crates/pumpkin-core/src/server/mod.rs
 +++ b/crates/pumpkin-core/src/server/mod.rs
 @@ -893,6 +893,36 @@ impl Server {
@@ -3039,7 +3039,37 @@ index 49ed915f86b5a3b10c52dbb91408fb86480a7d88..544bca7b357cf5cf6c3878abd4aa6d23
          if let Some(sibling) = self
              .worlds
              .load()
-@@ -2259,6 +2290,41 @@ fn world_folder(name: &Path) -> PathBuf {
+@@ -1294,6 +1325,29 @@ impl Server {
+                     player.client.clear_player();
+                     return None;
+                 }
++                // An op/deop that landed between Player::new reading the operator
++                // config and world insertion above could not find this player yet, so
++                // its permission update was lost. Re-sync from the current config now
++                // that the player is admitted. Holding the read lock across the read
++                // and the store serializes against concurrent op/deop config writes:
++                // a later op/deop finds the admitted player and updates it itself, so
++                // no ordering loses an update. The store is a plain atomic write (no
++                // client packets or plugin callbacks under the lock); the join path
++                // sends the synced level right after admission.
++                {
++                    let config = self
++                        .data
++                        .operator_config
++                        .read()
++                        .unwrap_or_else(std::sync::PoisonError::into_inner);
++                    let lvl = config.get_entry(&player.gameprofile.id).map_or(
++                        self.advanced_config.commands.default_op_level,
++                        |op| op.level,
++                    );
++                    if player.permission_lvl.load() != lvl {
++                        player.permission_lvl.store(lvl);
++                    }
++                }
+                 Some({
+                     if player.client.should_persist_player_data() {
+                         let mut user_cache = self
+@@ -2259,6 +2313,41 @@ fn world_folder(name: &Path) -> PathBuf {
      folder
  }
  
@@ -3081,10 +3111,84 @@ index 49ed915f86b5a3b10c52dbb91408fb86480a7d88..544bca7b357cf5cf6c3878abd4aa6d23
  #[cfg(test)]
  mod worldgen_tests {
      use super::{Path, world_folder};
-@@ -2607,6 +2673,89 @@ mod tests {
+@@ -2607,6 +2696,163 @@ mod tests {
          Ok(())
      }
  
++    #[tokio::test]
++    async fn admission_resyncs_permission_level_with_operator_config()
++    -> Result<(), Box<dyn std::error::Error>> {
++        use crate::entity::ai::test_support::{java_sound_recipient, server};
++        use pumpkin_config::op::Op;
++        use pumpkin_util::PermissionLvl;
++
++        let folder = tempfile::tempdir()?;
++        let server = server(&folder).await?;
++        let world = server
++            .worlds
++            .load()
++            .first()
++            .cloned()
++            .ok_or("missing overworld")?;
++        let default_lvl = server.advanced_config.commands.default_op_level;
++
++        // Op granted after Player::new read the (empty) operator config but before
++        // admission: without the resync the admitted player keeps the default level.
++        let (opped, _peer) = java_sound_recipient(&server, &world, "opcaller")?;
++        assert_eq!(opped.permission_lvl.load(), default_lvl);
++        {
++            let mut config = server
++                .data
++                .operator_config
++                .write()
++                .unwrap_or_else(std::sync::PoisonError::into_inner);
++            config.ops.push(Op::new(
++                opped.gameprofile.id,
++                "opcaller".into(),
++                PermissionLvl::Four,
++                false,
++            ));
++        }
++        assert!(server
++            .admit_new_player(opped.clone(), world.clone(), None)
++            .is_some());
++        assert_eq!(opped.permission_lvl.load(), PermissionLvl::Four);
++
++        // Deop after construction must likewise be reflected at admission.
++        let (deopped, _peer) = java_sound_recipient(&server, &world, "deopcaller")?;
++        {
++            let mut config = server
++                .data
++                .operator_config
++                .write()
++                .unwrap_or_else(std::sync::PoisonError::into_inner);
++            config.ops.push(Op::new(
++                deopped.gameprofile.id,
++                "deopcaller".into(),
++                PermissionLvl::Three,
++                false,
++            ));
++        }
++        assert_eq!(deopped.permission_lvl.load(), default_lvl);
++        {
++            let mut config = server
++                .data
++                .operator_config
++                .write()
++                .unwrap_or_else(std::sync::PoisonError::into_inner);
++            config.ops.retain(|op| op.uuid != deopped.gameprofile.id);
++        }
++        assert!(server
++            .admit_new_player(deopped.clone(), world.clone(), None)
++            .is_some());
++        assert_eq!(deopped.permission_lvl.load(), default_lvl);
++
++        for world in server.worlds.load().iter() {
++            world.shutdown().await?;
++        }
++        Ok(())
++    }
++
 +    #[test]
 +    fn world_keys_are_valid_and_differ_per_folder_and_dimension() {
 +        use pumpkin_util::identifier::Identifier;
@@ -4277,7 +4381,7 @@ index bf127a8fa7ba7e75db5f41055383682cc3b26485..2abc542b5fb3810421adda1d8de122af
      }
  }
 diff --git a/crates/pumpkin-plugin-api/wit/plugin.wit b/crates/pumpkin-plugin-api/wit/plugin.wit
-index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4184dc6a5 100644
+index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..fe14b266b764c4319e6596db11810c6574bc6419 100644
 --- a/crates/pumpkin-plugin-api/wit/plugin.wit
 +++ b/crates/pumpkin-plugin-api/wit/plugin.wit
 @@ -89,16 +89,16 @@ interface attributes {
@@ -4307,7 +4411,16 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
  }
  
  // bedrock-packets.wit
-@@ -15741,6 +15741,9 @@ interface server {
+@@ -14528,6 +14528,8 @@ interface player {
+         get-permission-level: func() -> permission-level;
+         /// Sets the player's permission level.
+         set-permission-level: async func(level: permission-level);
++        /// Resends the player's command tree without changing their permission level.
++        refresh-commands: async func();
+         /// Grants or denies a specific permission node for the player.
+         set-permission: func(node: string, value: bool);
+         /// Removes an explicitly set permission node from the player.
+@@ -15741,6 +15743,9 @@ interface server {
          /// Returns the numeric network biome ID (`u8`) for any vanilla or registered custom biome ID.
          @since(version = 0.2.1)
          get-biome-raw-id: func(id: string) -> option<u8>;
@@ -4317,7 +4430,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
          /// Broadcasts custom server links to all connected players (displayed in the client Esc pause menu in 1.21+).
          set-server-links: func(links: list<server-link>);
          /// Returns every permission node registered on the server, by Pumpkin and by plugins.
-@@ -18414,6 +18417,15 @@ interface %world {
+@@ -18414,6 +18419,15 @@ interface %world {
          properties: list<tuple<string, string>>,
      }
  
@@ -4333,7 +4446,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
      /// Controls how a chunk generation stage is executed.
      @since(version = 0.2.1)
      enum phase-mode {
-@@ -18453,6 +18465,8 @@ interface %world {
+@@ -18453,6 +18467,8 @@ interface %world {
          noise,
          surface,
          features,
@@ -4342,7 +4455,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
      }
  
      /// Equipment slots available on living entities (mobs, armor stands, players).
-@@ -18786,6 +18800,9 @@ interface %world {
+@@ -18786,6 +18802,9 @@ interface %world {
          get-id: func() -> string;
          /// Returns the unique UUID of this world.
          get-uuid: func() -> uuid;
@@ -4352,7 +4465,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
          /// Returns the world generation seed of this world.
          get-seed: func() -> s64;
          /// Gets the world border associated with this world (alias for get-world-border).
-@@ -18903,6 +18920,9 @@ interface %world {
+@@ -18903,6 +18922,9 @@ interface %world {
          get-max-y: func() -> s32;
          /// Returns the total vertical height of this world in blocks.
          get-height: func() -> u32;
@@ -4362,7 +4475,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
          /// Returns the logical height of this world in blocks (e.g. for chorus fruit and nether portals).
          get-logical-height: func() -> u32;
          /// Returns the sky light level at the specified position.
-@@ -18962,6 +18982,13 @@ interface %world {
+@@ -18962,6 +18984,13 @@ interface %world {
          save: async func() -> result<_, string>;
          /// Sets a custom chunk generator for this world using a registered generator ID.
          set-chunk-generator: func(generator-id: u32);
@@ -4376,7 +4489,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
          /// Sets a dedicated synchronous worldgen worker module with per-phase vanilla/custom routing.
          /// It replaces the world's base generator and keeps its overlays.
          /// Chunks that are already generated keep their terrain. Chunks still generating run their
-@@ -19024,6 +19051,45 @@ interface %world {
+@@ -19024,6 +19053,45 @@ interface %world {
          get-min-y: func() -> s32;
          /// Returns the height of the chunk in blocks.
          get-height: func() -> u32;
@@ -4422,7 +4535,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
          /// Sets the block state ID at local coordinates (0..16, y, 0..16).
          set-block-state-id: func(x: u8, y: s32, z: u8, state-id: u16);
          /// Gets the block state ID at local coordinates (0..16, y, 0..16).
-@@ -19087,6 +19153,12 @@ interface %world {
+@@ -19087,6 +19155,12 @@ interface %world {
          /// Sets the 4x4x4 biome cell containing the specified position relative to the chunk.
          /// X and Z must be in the range [0, 15].
          set-biome: func(pos: block-pos, biome: biome);
@@ -4436,7 +4549,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..67e36c9e471fb0a5f761adaa6bd9b6e4
          /// X and Z must be in the range [0, 15].
          get-block-entity: func(pos: block-pos) -> option<block-entity-type>;
 diff --git a/crates/pumpkin-plugin-host/src/player.rs b/crates/pumpkin-plugin-host/src/player.rs
-index d8e3873f03d5695ccc70603a607f0524929bffcc..589dfe03768b082efc0c2f63da7604e0f5c886d2 100644
+index d8e3873f03d5695ccc70603a607f0524929bffcc..8b00cd57d7e73a235534944fde809a1ca08ed8c3 100644
 --- a/crates/pumpkin-plugin-host/src/player.rs
 +++ b/crates/pumpkin-plugin-host/src/player.rs
 @@ -37,10 +37,8 @@ use pumpkin_core::{
@@ -4450,7 +4563,27 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..589dfe03768b082efc0c2f63da7604e0
  };
  use pumpkin_inventory::{
      Clearable, Inventory as CoreInventory,
-@@ -2038,12 +2036,8 @@ impl Player {
+@@ -1403,6 +1401,19 @@ impl Player {
+         Ok(())
+     }
+ 
++    /// Resends the player's command tree without changing their permission level.
++    // Permission plugins that change what a player may use call this so the client
++    // drops stale commands and suggestions without needing a permission-level change.
++    #[api(blocking)]
++    pub fn refresh_commands(&self, ctx: &HostContext<'_>) -> HostResult<()> {
++        let server = ctx.require_server()?;
++        let command_dispatcher = server.command_dispatcher.load();
++        let lvl = self.0.permission_lvl.load();
++        self.0
++            .set_permission_lvl(server, lvl, &command_dispatcher);
++        Ok(())
++    }
++
+     /// Grants or denies a specific permission node for the player.
+     pub fn set_permission(
+         &self,
+@@ -2038,12 +2049,8 @@ impl Player {
      /// Gives a status effect to the player.
      #[api(blocking)]
      pub fn add_effect(&self, effect: StatusEffectInstance) {
@@ -4464,7 +4597,7 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..589dfe03768b082efc0c2f63da7604e0
              duration: effect.duration as i32,
              amplifier: effect.amplifier,
              ambient: effect.ambient,
-@@ -2056,10 +2050,7 @@ impl Player {
+@@ -2056,10 +2063,7 @@ impl Player {
  
      /// Removes a status effect from the player.
      pub fn remove_effect(&self, effect: StatusEffectType) {
@@ -4476,7 +4609,7 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..589dfe03768b082efc0c2f63da7604e0
      }
  
      /// Clears all active status effects from the player.
-@@ -2070,17 +2061,13 @@ impl Player {
+@@ -2070,17 +2074,13 @@ impl Player {
      /// Checks if a status effect is currently applied to the player.
      #[must_use]
      pub fn has_effect(&self, effect: StatusEffectType) -> bool {
@@ -4496,7 +4629,7 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..589dfe03768b082efc0c2f63da7604e0
          StatusEffectInstance::try_from(&active).ok()
      }
  
-@@ -2689,10 +2676,15 @@ impl Player {
+@@ -2689,10 +2689,15 @@ impl Player {
      /// Returns the dimension identifier and block position of the player's last death, if recorded.
      #[must_use]
      pub fn get_last_death_location(&self) -> Option<(String, BlockPos)> {
@@ -4515,7 +4648,7 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..589dfe03768b082efc0c2f63da7604e0
      }
  
      /// Returns the view distance reported by the player's client settings.
-@@ -3070,7 +3062,7 @@ impl Player {
+@@ -3070,7 +3075,7 @@ impl Player {
          force: bool,
      ) {
          self.0
@@ -5376,6 +5509,19 @@ index 243c26ecc89007950b23c5d61e3cdbe8bbc58a99..33aef912451c4d122d10b36eb4ab168e
 +        operation: modifier-operation,
 +    }
  }
+diff --git a/crates/pumpkin-plugin-wit/v0.2/player.wit b/crates/pumpkin-plugin-wit/v0.2/player.wit
+index 0a22385ee48c64239942ce24374edcbe247d19d5..6690c96855361f8f6bdc3e9a66ffdffd6e3478f8 100644
+--- a/crates/pumpkin-plugin-wit/v0.2/player.wit
++++ b/crates/pumpkin-plugin-wit/v0.2/player.wit
+@@ -1032,6 +1032,8 @@ interface player {
+         get-permission-level: func() -> permission-level;
+         /// Sets the player's permission level.
+         set-permission-level: async func(level: permission-level);
++        /// Resends the player's command tree without changing their permission level.
++        refresh-commands: async func();
+         /// Grants or denies a specific permission node for the player.
+         set-permission: func(node: string, value: bool);
+         /// Removes an explicitly set permission node from the player.
 diff --git a/crates/pumpkin-plugin-wit/v0.2/server.wit b/crates/pumpkin-plugin-wit/v0.2/server.wit
 index 33761b3155bf7a5de08f0ee7f100463abff24730..3abb6b7ad648ecedecbd107aecab69b643f73a2a 100644
 --- a/crates/pumpkin-plugin-wit/v0.2/server.wit
@@ -5781,7 +5927,7 @@ index 7536e57575a78a30f5836a3d0ff57af5b9b07f6d..f0bcfca060f08ce5f6932c8750b0b0e4
 +    }
 +}
 diff --git a/crates/pumpkin-wasm-host/src/commands/executor.rs b/crates/pumpkin-wasm-host/src/commands/executor.rs
-index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d22083e4c8b7 100644
+index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..ecefc8f210166e7331254077d176582ce4debf79 100644
 --- a/crates/pumpkin-wasm-host/src/commands/executor.rs
 +++ b/crates/pumpkin-wasm-host/src/commands/executor.rs
 @@ -9,15 +9,26 @@ use crate::pumpkin::plugin::command::{CommandError as CommandErrorWit, Suggestio
@@ -5813,10 +5959,26 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d220
  fn map_command_result(
      state: &mut PluginHostState,
      result: Result<i32, CommandErrorWit>,
-@@ -41,6 +52,21 @@ fn map_command_result(
-     }
- }
- 
+@@ -32,12 +43,29 @@ fn map_command_result(
+             .create_without_context(TextComponent::text("Invalid requirement"))),
+         Err(CommandErrorWit::PermissionDenied) => Err(DISPATCHER_PARSE_EXCEPTION
+             .create_without_context(TextComponent::text("Permission denied"))),
+-        Err(CommandErrorWit::CommandFailed(resource)) => Err(DISPATCHER_PARSE_EXCEPTION
+-            .create_without_context(
+-                state
+-                    .take(resource)
+-                    .expect("todo: make this method return a result"),
++        Err(CommandErrorWit::CommandFailed(resource)) => match state.take(resource) {
++            Ok(component) => {
++                Err(DISPATCHER_PARSE_EXCEPTION.create_without_context(component))
++            }
++            Err(error) => Err(DISPATCHER_PARSE_EXCEPTION.create_without_context(
++                TextComponent::text(format!("Invalid command error resource: {error}")),
+             )),
++        },
++    }
++}
++
 +/// Runs `fut` on the server runtime from any calling thread. Command blocks execute Wasm
 +/// commands on simulation threads that never entered a Tokio reactor, where
 +/// `block_in_place` panics; only use it when already inside the runtime (player chat path),
@@ -5829,13 +5991,10 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d220
 +        tokio::task::block_in_place(|| runtime.block_on(fut))
 +    } else {
 +        runtime.block_on(fut)
-+    }
-+}
-+
- impl CommandCallbacks for WasmPlugin {
-     fn execute(
-         self: Arc<Self>,
-@@ -58,9 +84,8 @@ impl CommandCallbacks for WasmPlugin {
+     }
+ }
+ 
+@@ -58,9 +86,8 @@ impl CommandCallbacks for WasmPlugin {
          let plugin = Arc::clone(&self);
          let runtime = server.runtime.clone();
  
@@ -5847,7 +6006,7 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d220
                      .call_guest(move |mut guest| {
                          Box::pin(async move {
                              let (sender_resource, server_resource, args_resource) =
-@@ -113,7 +138,6 @@ impl CommandCallbacks for WasmPlugin {
+@@ -113,7 +140,6 @@ impl CommandCallbacks for WasmPlugin {
                              .color(Color::Named(NamedColor::Red)),
                          )
                      })?
@@ -5855,7 +6014,7 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d220
          })
      }
  
-@@ -136,9 +160,8 @@ impl CommandCallbacks for WasmPlugin {
+@@ -136,9 +162,8 @@ impl CommandCallbacks for WasmPlugin {
          let runtime = server.runtime.clone();
  
          // The console asks for suggestions from its own thread, outside Tokio
@@ -5867,7 +6026,7 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d220
                      .store
                      .call_guest(move |mut guest| {
                          Box::pin(async move {
-@@ -165,20 +188,15 @@ impl CommandCallbacks for WasmPlugin {
+@@ -165,20 +190,15 @@ impl CommandCallbacks for WasmPlugin {
                                  .await;
                              guest.with(|mut store| {
                                  response.map(|response| {
@@ -5884,7 +6043,7 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d220
 -                                                .suggest_with_tooltip(suggestion.value, text);
 -                                        } else {
 -                                            builder = builder.suggest(suggestion.value);
-+                                        let tooltip = suggestion.tooltip.map(|tooltip| store.data_mut().take(tooltip).expect("Invalid text component"));
++                                        let tooltip = suggestion.tooltip.and_then(|tooltip| store.data_mut().take(tooltip).ok());
 +                                        if builder.input.get(range.start..range.end) != Some(suggestion.value.as_str()) {
 +                                            values.push(Suggestion::new(range, suggestion.value, tooltip));
                                          }
@@ -5894,7 +6053,7 @@ index 085e8ecec4f8b8da4c6ef013c4334b7134d44944..190648e0c299962ddeb751986399d220
                                  })
                              })
                          })
-@@ -191,7 +209,22 @@ impl CommandCallbacks for WasmPlugin {
+@@ -191,7 +211,22 @@ impl CommandCallbacks for WasmPlugin {
                          Suggestions::empty()
                      }
                  }
@@ -8076,6 +8235,19 @@ index 5377434ced2ca96a4bf21d480c7426ffec0ff25c..8dda2da8b76d48f4dd2be9555d3c4350
  }
  
  pub trait BlockAccessor: Send + Sync {
+diff --git a/crates/pumpkin-world/src/world_info/mod.rs b/crates/pumpkin-world/src/world_info/mod.rs
+index d279a4027cdbf767fc047da8b8bf260ffb20e399..52b7da874da0277a74cfefa4bd3a278a105e61b0 100644
+--- a/crates/pumpkin-world/src/world_info/mod.rs
++++ b/crates/pumpkin-world/src/world_info/mod.rs
+@@ -131,7 +131,7 @@ const DEFAULT_BORDER_WARNING_BLOCKS: f64 = 5.0;
+ const DEFAULT_BORDER_WARNING_TIME: f64 = 15.0;
+ const DEFAULT_DIFFICULTY: Difficulty = Difficulty::Normal;
+ const DEFAULT_LEVEL_NAME: &str = "world";
+-const DEFAULT_SPAWN_Y: i32 = 200;
++const DEFAULT_SPAWN_Y: i32 = 64;
+ const DEFAULT_SPAWN_DIMENSION: &str = "minecraft:overworld";
+ /// Vanilla `BuiltInPackSource.VANILLA_ID`.
+ pub const DEFAULT_ENABLED_DATA_PACK: &str = "vanilla";
 diff --git a/tools/pumpkin-api-compiler/contracts/dispatch-gaps.txt b/tools/pumpkin-api-compiler/contracts/dispatch-gaps.txt
 index d55f47dd7dc205c45edf69fe2f30bbc6a415caf7..2854b78a1ec93c0e9a0ab03648a7454e6d6ebead 100644
 --- a/tools/pumpkin-api-compiler/contracts/dispatch-gaps.txt
