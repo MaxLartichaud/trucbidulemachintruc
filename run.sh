@@ -125,7 +125,7 @@ test_sources() {
     (cd "$ROOT/patchbukkit/java" && ./gradlew --no-daemon :patchbukkit:jar :patchbukkit:test)
     (cd "$ROOT/patchbukkit/rust" && RUST_MIN_STACK=33554432 cargo test --locked --lib "${cargo_args[@]}")
     (cd "$ROOT/pumpkin" && cargo test --locked -p pumpkin-command "${cargo_args[@]}")
-    (cd "$ROOT/pumpkin" && cargo test --locked --lib -p pumpkin-core -p pumpkin-wasm-host suggestion_ranges "${cargo_args[@]}")
+    (cd "$ROOT/pumpkin" && cargo test --locked --lib -p pumpkin-core -p pumpkin-wasm-host "${cargo_args[@]}" -- suggestion_ranges admission_resyncs_permission_level_with_operator_config)
     (cd "$ROOT/pumpkin" && cargo test --locked -p pumpkin-world generation::proto_chunk_test::generated_block_entities_follow_block_state_changes "${cargo_args[@]}")
     (cd "$ROOT/pumpkin" && cargo run --locked -p pumpkin-codegen "${cargo_args[@]}" -- api check)
 }
