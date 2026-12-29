@@ -3003,7 +3003,7 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..78215f73f46cc6ae2ef8c15588ca9642
  
      public static void createShadowOverworld(DedicatedServer server) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
-index 143c6b4d387ef825b10763f1818843807cd2331c..58ccbcdf33cbae3c49a5432d3097f1d727dcfe7b 100644
+index 143c6b4d387ef825b10763f1818843807cd2331c..33bd0c7025f922685c92cf9b70f22e66b8b33fec 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
 @@ -15,7 +15,7 @@ import org.bukkit.craftbukkit.scheduler.CraftScheduler;
@@ -3025,7 +3025,7 @@ index 143c6b4d387ef825b10763f1818843807cd2331c..58ccbcdf33cbae3c49a5432d3097f1d7
              return null;
          }
      }
-@@ -38,7 +39,8 @@ public final class SchedulerBridge {
+@@ -38,11 +39,28 @@ public final class SchedulerBridge {
              java.lang.reflect.Method m = net.minecraft.util.thread.BlockableEventLoop.class.getDeclaredMethod("runAllTasks");
              m.setAccessible(true);
              return m;
@@ -3035,7 +3035,27 @@ index 143c6b4d387ef825b10763f1818843807cd2331c..58ccbcdf33cbae3c49a5432d3097f1d7
              return null;
          }
      }
-@@ -70,15 +72,22 @@ public final class SchedulerBridge {
+ 
++    private static final ThreadLocal<Boolean> LENT_LOCK_BORROWER = ThreadLocal.withInitial(() -> Boolean.FALSE);
++
++    /**
++     * Marks the calling thread as running an event on the native primary lock that its holder
++     * lent out while blocked in a host call. Called from Rust; returns the previous value.
++     */
++    public static boolean setLentLockBorrower(boolean borrowing) {
++        boolean previous = LENT_LOCK_BORROWER.get();
++        LENT_LOCK_BORROWER.set(borrowing);
++        return previous;
++    }
++
++    public static boolean isLentLockBorrower() {
++        return LENT_LOCK_BORROWER.get();
++    }
++
+     public static void setInPluginBootstrap(boolean value) {
+         inPluginBootstrap = value;
+     }
+@@ -70,15 +88,22 @@ public final class SchedulerBridge {
       * heartbeats run exclusively and deterministically on the worker thread.
       */
      public static void onServerTick() {
@@ -3064,7 +3084,7 @@ index 143c6b4d387ef825b10763f1818843807cd2331c..58ccbcdf33cbae3c49a5432d3097f1d7
      }
  
      /**
-@@ -107,6 +116,10 @@ public final class SchedulerBridge {
+@@ -107,6 +132,10 @@ public final class SchedulerBridge {
          }
      }
  
@@ -4198,40 +4218,60 @@ index 416829123a19f0ec9cd6adafc2e0da7076acd4ad..42f099419750d7c7cc0e007a28153e50
 +    }
  }
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
-index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992eecb33552 100644
+index 38ca541c0f6eef25cac33fd2650206455a184bd9..f3ee45c2f3fc5111c39ac71e5a7ec07036ff8907 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/events/PatchBukkitEventFactory.java
-@@ -54,34 +54,89 @@ public class PatchBukkitEventFactory {
+@@ -54,34 +54,100 @@ public class PatchBukkitEventFactory {
          };
  
          if (isAsyncEvent) {
 -            Boolean prevThreadState = org.patchbukkit.bootstrap.HeadlessPaperServer.enterAsyncThread();
+-            try {
+-                org.bukkit.event.Event event = createEvent(protoEvent);
+-                if (event == null) {
+-                    return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
+-                }
+-                dispatchEventListeners(event, pluginName);
+-                return toFireEventResponse(event);
+-            } finally {
+-                org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(prevThreadState);
+-            }
 +            return fireAsyncEvent(protoEvent, pluginName);
-+        }
-+
-+        synchronized (org.patchbukkit.bootstrap.SchedulerBridge.class) {
-+            Boolean prevThreadState = org.patchbukkit.bootstrap.HeadlessPaperServer.enterPrimaryThread();
-             try {
-                 org.bukkit.event.Event event = createEvent(protoEvent);
-                 if (event == null) {
-                     return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
-                 }
-+                if (event.isAsynchronous()) {
-+                    org.patchbukkit.bootstrap.HeadlessPaperServer.enterAsyncThread();
-+                }
-                 dispatchEventListeners(event, pluginName);
-                 return toFireEventResponse(event);
-+            } catch (Throwable t) {
-+                LOGGER.log(Level.SEVERE, "Failed to fire event " + protoEvent.getDataCase(), t);
-+                return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
-             } finally {
-                 org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(prevThreadState);
-             }
          }
-+    }
  
--        synchronized (org.patchbukkit.bootstrap.SchedulerBridge.class) {
++        // A thread borrowing the native primary lock runs an event fired from inside a host call
++        // that the monitor's owner is blocked in (e.g. BlockPhysicsEvent from a plugin's setBlock).
++        // The owner cannot run until this returns, so this is the nested dispatch Paper performs on
++        // its main thread; waiting for the monitor here would deadlock.
++        if (org.patchbukkit.bootstrap.SchedulerBridge.isLentLockBorrower()) {
++            return fireSyncEvent(protoEvent, pluginName);
++        }
+         synchronized (org.patchbukkit.bootstrap.SchedulerBridge.class) {
 -            Boolean prevThreadState = org.patchbukkit.bootstrap.HeadlessPaperServer.enterPrimaryThread();
++            return fireSyncEvent(protoEvent, pluginName);
++        }
++    }
++
++    private static byte[] fireSyncEvent(Event protoEvent, String pluginName) {
++        Boolean prevThreadState = org.patchbukkit.bootstrap.HeadlessPaperServer.enterPrimaryThread();
++        try {
++            org.bukkit.event.Event event = createEvent(protoEvent);
++            if (event == null) {
++                return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
++            }
++            if (event.isAsynchronous()) {
++                org.patchbukkit.bootstrap.HeadlessPaperServer.enterAsyncThread();
++            }
++            dispatchEventListeners(event, pluginName);
++            return toFireEventResponse(event);
++        } catch (Throwable t) {
++            LOGGER.log(Level.SEVERE, "Failed to fire event " + protoEvent.getDataCase(), t);
++            return FireEventResponse.newBuilder().setCancelled(false).build().toByteArray();
++        } finally {
++            org.patchbukkit.bootstrap.HeadlessPaperServer.restoreThreadState(prevThreadState);
++        }
++    }
++
 +    private static final java.util.concurrent.ExecutorService ASYNC_EVENT_EXECUTOR =
 +        java.util.concurrent.Executors.newCachedThreadPool(runnable -> {
 +            Thread thread = new Thread(runnable, "PatchBukkit Async Event Thread");
@@ -4297,7 +4337,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
          }
      }
  
-@@ -146,6 +201,15 @@ public class PatchBukkitEventFactory {
+@@ -146,6 +212,15 @@ public class PatchBukkitEventFactory {
          } finally {
              if (unhide != null) unhide.run();
          }
@@ -4313,7 +4353,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
          if (event instanceof org.bukkit.event.player.PlayerQuitEvent pqe) {
              org.patchbukkit.network.VirtualChannelManager.getInstance().removePlayer(pqe.getPlayer().getUniqueId());
          } else if (event instanceof org.bukkit.event.player.PlayerLoginEvent
-@@ -847,7 +911,26 @@ public class PatchBukkitEventFactory {
+@@ -847,7 +922,26 @@ public class PatchBukkitEventFactory {
              }
              case BLOCK_DROP_ITEM -> {
                  var ev = event.getBlockDropItem();
@@ -4341,7 +4381,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
              }
              case BLOCK_EXP -> {
                  var ev = event.getBlockExp();
-@@ -1212,8 +1295,9 @@ public class PatchBukkitEventFactory {
+@@ -1212,8 +1306,9 @@ public class PatchBukkitEventFactory {
                  yield new org.bukkit.event.player.PlayerChangedWorldEvent(player, fromWorld != null ? fromWorld : defaultWorld());
              }
              case PLAYER_CHANNEL -> {
@@ -4353,7 +4393,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
              }
              case PLAYER_CHAT -> {
                  var ev = event.getPlayerChat();
-@@ -1231,10 +1315,10 @@ public class PatchBukkitEventFactory {
+@@ -1231,10 +1326,10 @@ public class PatchBukkitEventFactory {
                  var ev = event.getPlayerCommandSend();
                  Player player = ev.hasPlayerUuid() ? getPlayer(ev.getPlayerUuid().getValue()) : null;
                  if (player == null) yield null;
@@ -4368,7 +4408,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
              }
              case PLAYER_CUSTOM_PAYLOAD -> {
                  var ev = event.getPlayerCustomPayload();
-@@ -1467,7 +1551,8 @@ public class PatchBukkitEventFactory {
+@@ -1467,7 +1562,8 @@ public class PatchBukkitEventFactory {
                          cp.addChannel(ev.getChannel());
                      } catch (Throwable ignored) {}
                  }
@@ -4378,7 +4418,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
              }
              case PLAYER_RESOURCE_PACK_STATUS -> {
                  var ev = event.getPlayerResourcePackStatus();
-@@ -1562,7 +1647,8 @@ public class PatchBukkitEventFactory {
+@@ -1562,7 +1658,8 @@ public class PatchBukkitEventFactory {
                          cp.removeChannel(ev.getChannel());
                      } catch (Throwable ignored) {}
                  }
@@ -4388,7 +4428,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
              }
              case PLAYER_VELOCITY -> {
                  var ev = event.getPlayerVelocity();
-@@ -2335,6 +2421,12 @@ public class PatchBukkitEventFactory {
+@@ -2335,6 +2432,12 @@ public class PatchBukkitEventFactory {
                              .setCommand(pcpe.getMessage())
                      )
                  );
@@ -4401,7 +4441,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
                  case org.bukkit.event.server.ServerCommandEvent sce -> resp.setData(
                      Event.newBuilder().setServerCommand(
                          ServerCommandEvent.newBuilder()
-@@ -2548,6 +2640,9 @@ public class PatchBukkitEventFactory {
+@@ -2548,6 +2651,9 @@ public class PatchBukkitEventFactory {
              }
              return instantiateBukkitEvent(clazz, argsList.toArray());
          } catch (Throwable t) {
@@ -4411,7 +4451,7 @@ index 38ca541c0f6eef25cac33fd2650206455a184bd9..2269bfb3e431494fd9a5926b5a67992e
              return null;
          }
      }
-@@ -3024,7 +3119,7 @@ public class PatchBukkitEventFactory {
+@@ -3024,7 +3130,7 @@ public class PatchBukkitEventFactory {
              int protocolVersion,
              org.bukkit.util.CachedServerIcon favicon
          ) {
@@ -7184,6 +7224,21 @@ index 42ac37c9dc1e328a10fa5b4e116586a5557e11b1..20d7f5f7a815eac2e8620f0e99ee8db8
  tempfile = "3"
  arc-swap = "1.9"
  tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+diff --git a/rust/build/protobufs.rs b/rust/build/protobufs.rs
+index 895fccb515dac778eaa74c3b7ed589094602c79a..73dafb13d92b699d04b57741b159d3ca3eeb4ab3 100644
+--- a/rust/build/protobufs.rs
++++ b/rust/build/protobufs.rs
+@@ -121,6 +121,10 @@ pub unsafe extern "C" fn {fn_name}(
+         unsafe {{ *output_len = 0 }};
+         return std::ptr::null_mut();
+     }};
++    // Any host call may make Pumpkin fire plugin events synchronously (block physics, entity
++    // spawns, potion effects, ...). Their handlers need the JVM lock, so lend it out for the call:
++    // the events then run nested, as they would on Paper's main thread, instead of deadlocking.
++    let _yield = crate::java::jvm::worker::PrimaryLockYieldGuard::enter();
+     let Some(response) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
+         {0}::{fn_name}_impl(request)
+     }})).unwrap_or_else(|_| {{
 diff --git a/rust/build/wit_enums.rs b/rust/build/wit_enums.rs
 index b81dc824b57a49cd62ef7aebf142d077f96d207e..ee4a7b9384272415c61e6b5b4bf62c30f6e22e7b 100644
 --- a/rust/build/wit_enums.rs
@@ -7505,10 +7560,58 @@ index 039a58d658274c77615e2f4261440ce5c6b6d9d5..a31bedc5b64047e3bf499e95bab10a48
              let Ok(mut data) = event.get_player_edit_book() else {
                  return;
 diff --git a/rust/src/java/jvm/worker.rs b/rust/src/java/jvm/worker.rs
-index 2ceb8c01874414e3caa435cda7800b17964d1fe0..7421a4b4c0c0dfe2f8538cd1ed3d54d981cff281 100644
+index 2ceb8c01874414e3caa435cda7800b17964d1fe0..66080b6e3754c5b9afbe28b7569c35762c87985c 100644
 --- a/rust/src/java/jvm/worker.rs
 +++ b/rust/src/java/jvm/worker.rs
-@@ -302,6 +302,35 @@ pub fn fire_event_direct(payload: JvmEventPayload, plugin: String) -> Option<Fir
+@@ -29,6 +29,8 @@ use crate::{
+ static GLOBAL_JVM: OnceLock<Arc<JavaVM>> = OnceLock::new();
+ static NEXT_THREAD_ID: AtomicUsize = AtomicUsize::new(1);
+ static PRIMARY_LOCK: ReentrantJvmLock = ReentrantJvmLock::new();
++/// Number of `PrimaryLockYieldGuard`s currently lending out `PRIMARY_LOCK`.
++static LOCK_YIELDS: AtomicUsize = AtomicUsize::new(0);
+ static ACTIVE_COMMANDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+ static LAST_TICK_HEARTBEAT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ 
+@@ -196,6 +198,7 @@ impl PrimaryLockYieldGuard {
+     pub fn enter() -> Self {
+         let tid = current_thread_id();
+         if PRIMARY_LOCK.owner.load(Ordering::Relaxed) == tid {
++            LOCK_YIELDS.fetch_add(1, Ordering::SeqCst);
+             let saved_depth = PRIMARY_LOCK.depth.swap(0, Ordering::Relaxed);
+             PRIMARY_LOCK.owner.store(0, Ordering::SeqCst);
+             if PRIMARY_LOCK.waiters.load(Ordering::SeqCst) > 0 {
+@@ -220,6 +223,7 @@ impl Drop for PrimaryLockYieldGuard {
+                 .depth
+                 .store(self.saved_depth, Ordering::Relaxed);
+             std::mem::forget(guard);
++            LOCK_YIELDS.fetch_sub(1, Ordering::SeqCst);
+         }
+     }
+ }
+@@ -286,9 +290,21 @@ pub fn fire_event_direct(payload: JvmEventPayload, plugin: String) -> Option<Fir
+     } else {
+         Some(PRIMARY_LOCK.lock())
+     };
++    // Holding a lock that its owner lent out while blocked in a host call: this event was fired
++    // from inside that call, so Java must run it nested instead of waiting for the owner's monitor.
++    let borrowing = !is_async && LOCK_YIELDS.load(Ordering::SeqCst) > 0;
+     let res = jvm.attach_current_thread(|env| -> anyhow::Result<FireEventResponse> {
+         THREAD_ATTACHED.with(|flag| flag.set(true));
+-        EventManager::fire_event_static(env, payload, plugin)
++        let previous = if borrowing {
++            set_lent_lock_borrower(env, true)
++        } else {
++            false
++        };
++        let result = EventManager::fire_event_static(env, payload, plugin);
++        if borrowing {
++            set_lent_lock_borrower(env, previous);
++        }
++        result
+     });
+     match res {
+         Ok(resp) => Some(resp),
+@@ -302,6 +318,51 @@ pub fn fire_event_direct(payload: JvmEventPayload, plugin: String) -> Option<Fir
      }
  }
  
@@ -7541,10 +7644,39 @@ index 2ceb8c01874414e3caa435cda7800b17964d1fe0..7421a4b4c0c0dfe2f8538cd1ed3d54d9
 +    }
 +}
 +
++fn set_lent_lock_borrower(env: &mut jni::Env, borrowing: bool) -> bool {
++    let previous = env
++        .call_static_method(
++            jni::jni_str!("org/patchbukkit/bootstrap/SchedulerBridge"),
++            jni::jni_str!("setLentLockBorrower"),
++            jni::jni_sig!("(Z)Z"),
++            &[borrowing.into()],
++        )
++        .and_then(|value| value.z());
++    if env.exception_check() {
++        env.exception_describe();
++        env.exception_clear();
++    }
++    previous.unwrap_or(false)
++}
++
  /// Dispatches `ServerTickStartEvent` on Pumpkin's ticker thread without deadlocking when another
  /// thread currently holds `PRIMARY_LOCK` (e.g. a synchronous command awaiting an async scheduled task).
  ///
-@@ -448,14 +477,17 @@ impl JvmWorker {
+@@ -313,7 +374,11 @@ pub fn dispatch_server_tick_direct(tick: i32) {
+     let Some(jvm) = GLOBAL_JVM.get() else {
+         return;
+     };
+-    if let Some(_guard) = PRIMARY_LOCK.try_lock() {
++    // While the holder has lent the lock out from inside a host call, the lock is only free for
++    // the events that call fires; taking it here would block on the holder's Java monitor with
++    // the lock held and starve those events. Treat it as busy.
++    let lent = LOCK_YIELDS.load(Ordering::SeqCst) > 0;
++    if let Some(_guard) = (!lent).then(|| PRIMARY_LOCK.try_lock()).flatten() {
+         let payload = JvmEventPayload {
+             event: crate::proto::patchbukkit::events::Event {
+                 data: Some(Data::ServerTickStart(
+@@ -448,14 +513,17 @@ impl JvmWorker {
                      config,
                  } => {
                      let _guard = PRIMARY_LOCK.lock();
@@ -7565,7 +7697,7 @@ index 2ceb8c01874414e3caa435cda7800b17964d1fe0..7421a4b4c0c0dfe2f8538cd1ed3d54d9
                      self.context = Some(context);
                      let result = self.initialize_jvm(
                          &jassets_path,
-@@ -625,7 +657,10 @@ impl JvmWorker {
+@@ -625,7 +693,10 @@ impl JvmWorker {
              .option("--add-opens=java.base/java.lang.reflect=ALL-UNNAMED")
              .option("--add-opens=java.base/jdk.internal.vm=ALL-UNNAMED")
              .option("--add-opens=java.management/sun.management=ALL-UNNAMED")
@@ -7771,7 +7903,7 @@ index d9e9f72e81ad95f732e9bf01c134f70e8020c2e2..0965c314168ee90aa5fcedf2bae242b0
              PlayerUnregisterChannel,
          ],
 diff --git a/rust/src/java/native_callbacks/fast_path.rs b/rust/src/java/native_callbacks/fast_path.rs
-index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa86dee984 100644
+index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..75e7472a911d9eaf367b4294bc5a339abbdbc273 100644
 --- a/rust/src/java/native_callbacks/fast_path.rs
 +++ b/rust/src/java/native_callbacks/fast_path.rs
 @@ -1,3 +1,5 @@
@@ -7843,7 +7975,13 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
          return -1;
      };
      i32::from(world.get_block_state_id(WitBlockPos { x, y, z }))
-@@ -161,7 +191,7 @@ pub extern "C" fn ffi_fast_set_block_state_id(
+@@ -158,10 +188,13 @@ pub extern "C" fn ffi_fast_set_block_state_id(
+     state_id: i32,
+     apply_physics: i32,
+ ) -> i32 {
++    // Pumpkin can fire plugin events (e.g. BlockPhysicsEvent) synchronously from this call;
++    // their handlers need the JVM lock, so lend it out while we wait, as Paper runs them nested.
++    let _yield = crate::java::jvm::worker::PrimaryLockYieldGuard::enter();
      if !(0..=65535).contains(&state_id) {
          return 0;
      }
@@ -7852,7 +7990,17 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
          return 0;
      };
  
-@@ -269,10 +299,10 @@ pub extern "C" fn ffi_fast_set_entity_velocity(
+@@ -193,6 +226,9 @@ pub extern "C" fn ffi_fast_teleport_entity(
+     yaw: f32,
+     pitch: f32,
+ ) -> i32 {
++    // Pumpkin can fire plugin events (e.g. BlockPhysicsEvent) synchronously from this call;
++    // their handlers need the JVM lock, so lend it out while we wait, as Paper runs them nested.
++    let _yield = crate::java::jvm::worker::PrimaryLockYieldGuard::enter();
+     let Some(ctx) = CALLBACK_CONTEXT.get() else {
+         return 0;
+     };
+@@ -269,10 +305,10 @@ pub extern "C" fn ffi_fast_set_entity_velocity(
  }
  
  /// Fast-path FFI entrypoint to read an entity's or player's live position, velocity, and rotation
@@ -7865,7 +8013,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
  #[unsafe(no_mangle)]
  pub unsafe extern "C" fn ffi_fast_sync_entity_state(
      entity_msb: i64,
-@@ -290,6 +320,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
+@@ -290,6 +326,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
          let (vx, vy, vz) = base.get_velocity();
          let yaw = f64::from(base.get_yaw());
          let pitch = f64::from(base.get_pitch());
@@ -7873,7 +8021,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
          unsafe {
              *out_ptr.add(0) = x;
              *out_ptr.add(1) = y;
-@@ -299,6 +330,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
+@@ -299,6 +336,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
              *out_ptr.add(5) = vz;
              *out_ptr.add(6) = yaw;
              *out_ptr.add(7) = pitch;
@@ -7881,7 +8029,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
          }
      }) {
          return 1;
-@@ -314,6 +346,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
+@@ -314,6 +352,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
              let (vx, vy, vz) = entity.get_velocity();
              let yaw = f64::from(entity.get_yaw());
              let pitch = f64::from(entity.get_pitch());
@@ -7889,7 +8037,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
              unsafe {
                  *out_ptr.add(0) = x;
                  *out_ptr.add(1) = y;
-@@ -323,6 +356,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
+@@ -323,6 +362,7 @@ pub unsafe extern "C" fn ffi_fast_sync_entity_state(
                  *out_ptr.add(5) = vz;
                  *out_ptr.add(6) = yaw;
                  *out_ptr.add(7) = pitch;
@@ -7897,7 +8045,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
              }
              return 1;
          }
-@@ -369,7 +403,7 @@ pub extern "C" fn ffi_fast_load_chunk(
+@@ -369,7 +409,7 @@ pub extern "C" fn ffi_fast_load_chunk(
      chunk_z: i32,
      generate: i32,
  ) -> i32 {
@@ -7906,7 +8054,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
          return 0;
      };
  
-@@ -391,12 +425,26 @@ pub extern "C" fn ffi_fast_is_chunk_generated(
+@@ -391,12 +431,26 @@ pub extern "C" fn ffi_fast_is_chunk_generated(
      chunk_x: i32,
      chunk_z: i32,
  ) -> i32 {
@@ -7934,7 +8082,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..b9c0b66cf0aa02f676def324fc3a73aa
  pub fn initialize_fast_path_callbacks(env: &mut jni::Env) -> anyhow::Result<()> {
      let args = [
          jni::objects::JValue::Long(ffi_fast_get_block_state_id as *const () as i64),
-@@ -409,11 +457,12 @@ pub fn initialize_fast_path_callbacks(env: &mut jni::Env) -> anyhow::Result<()>
+@@ -409,11 +463,12 @@ pub fn initialize_fast_path_callbacks(env: &mut jni::Env) -> anyhow::Result<()>
          jni::objects::JValue::Long(ffi_fast_register_upcalls as *const () as i64),
          jni::objects::JValue::Long(ffi_fast_load_chunk as *const () as i64),
          jni::objects::JValue::Long(ffi_fast_is_chunk_generated as *const () as i64),
