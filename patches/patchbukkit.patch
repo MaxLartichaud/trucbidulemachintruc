@@ -7935,6 +7935,46 @@ index d0a85d33cd65ddd760817cbf1a57cd3a856f3f8d..558c2f6aeff6e4e495e925566907312d
 +        assert_eq!(exact_command_name("not a command"), None);
 +    }
  }
+diff --git a/rust/src/java/native_callbacks/entity.rs b/rust/src/java/native_callbacks/entity.rs
+index 284b9e6e278356fef399bbc9abaad80bce291d0c..1d339bbbadcae567e11f0a15564f2b1493c086d4 100644
+--- a/rust/src/java/native_callbacks/entity.rs
++++ b/rust/src/java/native_callbacks/entity.rs
+@@ -5,7 +5,7 @@ use crate::{
+     java::native_callbacks::{
+         CALLBACK_CONTEXT,
+         utils::{NativeBridgeWriteGuard, with_player, with_player_uuid},
+-        world::find_world_exact,
++        world::find_world_exact_owned,
+     },
+     proto::patchbukkit::{
+         common::{Location, Uuid, Vec3, World as ProtoWorld},
+@@ -430,7 +430,7 @@ pub fn ffi_native_bridge_teleport_entity_impl(request: TeleportEntityRequest) ->
+     if let Some(()) = with_player(request.uuid.as_ref(), |player| {
+         let _guard = NativeBridgeWriteGuard::enter();
+         let target_world = requested_world_uuid
+-            .and_then(find_world_exact)
++            .and_then(find_world_exact_owned)
+             .unwrap_or_else(|| player.get_world());
+         player.teleport((pos.x, pos.y, pos.z), Some(yaw), Some(pitch), target_world);
+     }) {
+@@ -440,7 +440,7 @@ pub fn ffi_native_bridge_teleport_entity_impl(request: TeleportEntityRequest) ->
+     let uuid = uuid::Uuid::parse_str(&request.uuid.as_ref()?.value).ok()?;
+     let entity = find_entity(uuid)?;
+     let target_world = requested_world_uuid
+-        .and_then(find_world_exact)
++        .and_then(find_world_exact_owned)
+         .unwrap_or_else(|| entity.get_world());
+     let _guard = NativeBridgeWriteGuard::enter();
+     entity.teleport_with_rotation((pos.x, pos.y, pos.z), yaw, pitch, target_world);
+@@ -768,7 +768,7 @@ pub fn ffi_native_bridge_set_respawn_point_impl(request: SetRespawnPointRequest)
+             .world_uuid
+             .as_ref()
+             .and_then(|u| uuid::Uuid::parse_str(&u.value).ok())
+-            .and_then(find_world_exact)
++            .and_then(find_world_exact_owned)
+             .unwrap_or_else(|| player.get_world());
+         player.set_respawn_location_full(
+             world,
 diff --git a/rust/src/java/native_callbacks/events.rs b/rust/src/java/native_callbacks/events.rs
 index d9e9f72e81ad95f732e9bf01c134f70e8020c2e2..0965c314168ee90aa5fcedf2bae242b023d13429 100644
 --- a/rust/src/java/native_callbacks/events.rs
@@ -7948,7 +7988,7 @@ index d9e9f72e81ad95f732e9bf01c134f70e8020c2e2..0965c314168ee90aa5fcedf2bae242b0
              PlayerUnregisterChannel,
          ],
 diff --git a/rust/src/java/native_callbacks/fast_path.rs b/rust/src/java/native_callbacks/fast_path.rs
-index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..5d166ce33aaf61c64dc0c81353ce075bbe9fadcd 100644
+index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..67cb2865a5f5ab5634f7509dd004924d7a65324f 100644
 --- a/rust/src/java/native_callbacks/fast_path.rs
 +++ b/rust/src/java/native_callbacks/fast_path.rs
 @@ -1,8 +1,9 @@
@@ -7958,7 +7998,7 @@ index 0db07a81bef935ee0cd28ad7b8f5ee91cf2fc67b..5d166ce33aaf61c64dc0c81353ce075b
  use crate::{
      java::native_callbacks::{CALLBACK_CONTEXT, utils::with_player_uuid},
 -    wit::{WitBlockFlags, WitBlockPos, WitWorld, from_wit_uuid, to_wit_uuid},
-+    wit::{WitBlockPos, WitWorld, to_wit_uuid},
++    wit::{WitBlockPos, WitWorld, from_wit_uuid, to_wit_uuid},
  };
  
  /// Whether any virtual Netty channel on the Java side has custom pipeline handlers
@@ -8352,7 +8392,7 @@ index 80179ca6264a27007375e0fd83422c98bf54651e..fd13fb5b096ea3fea8edf4d865130ad1
  }
  
 diff --git a/rust/src/java/native_callbacks/world.rs b/rust/src/java/native_callbacks/world.rs
-index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c92375037d24536 100644
+index 19340a3d3eb470ea3dcc038f645a46459892f6fe..b4aa5410d904ddb91c006c5992939051e8e7ebe2 100644
 --- a/rust/src/java/native_callbacks/world.rs
 +++ b/rust/src/java/native_callbacks/world.rs
 @@ -9,7 +9,9 @@ use crate::{
@@ -8375,7 +8415,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
          WitGameRule, WitGameRuleValue, WitHeightmapType, WitParticle, WitWorld, WitWorldDifficulty,
          WitWorldSpawnLocation, biome_to_name, entity_type_from_name, entity_type_to_name,
          format_block_state, from_wit_uuid, game_rule_from_name, parse_block_state_id,
-@@ -32,37 +34,147 @@ use crate::{
+@@ -32,24 +34,63 @@ use crate::{
      },
  };
  
@@ -8431,14 +8471,8 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
 +            }
 +        })
 +    })
- }
- 
--pub(crate) fn find_world_exact(world_uuid: uuid::Uuid) -> Option<WitWorld> {
--    let ctx = CALLBACK_CONTEXT.get()?;
--    ctx.server
--        .get_all_worlds()
--        .into_iter()
--        .find(|w| from_wit_uuid(w.get_uuid()) == world_uuid)
++}
++
 +pub(crate) fn find_world(world_uuid_proto: Option<&ProtoUuid>) -> Option<std::rc::Rc<WitWorld>> {
 +    let target = match world_uuid_proto {
 +        Some(p) => Some(uuid::Uuid::parse_str(&p.value).ok()?),
@@ -8447,10 +8481,22 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
 +    find_world_cached(target, false)
  }
  
+-pub(crate) fn find_world_exact(world_uuid: uuid::Uuid) -> Option<WitWorld> {
 +pub(crate) fn find_world_exact(world_uuid: uuid::Uuid) -> Option<std::rc::Rc<WitWorld>> {
 +    find_world_cached(Some(world_uuid), true)
 +}
 +
++/// Like [`find_world_exact`], for callers that hand the world over by value
++/// (teleport/respawn target worlds).
++#[allow(dead_code)]
++pub(crate) fn find_world_exact_owned(world_uuid: uuid::Uuid) -> Option<WitWorld> {
+     let ctx = CALLBACK_CONTEXT.get()?;
+     ctx.server
+         .get_all_worlds()
+@@ -57,12 +98,94 @@ pub(crate) fn find_world_exact(world_uuid: uuid::Uuid) -> Option<WitWorld> {
+         .find(|w| from_wit_uuid(w.get_uuid()) == world_uuid)
+ }
+ 
 +/// Synchronously loads the chunk containing block `(x, z)`, like Paper's `getChunkAt`.
  fn ensure_chunk_loaded(world: &WitWorld, x: i32, z: i32) {
 -    let chunk_x = x.div_euclid(16);
@@ -8485,10 +8531,10 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
 +        // Like the short-lived ticket of a synchronous chunk load in Paper, keep the chunk
 +        // loaded for a moment instead of letting it unload right after this access.
 +        hold_chunk_briefly(from_wit_uuid(world.get_uuid()), chunk_x, chunk_z);
-+    }
+     }
 +    if !loaded {
 +        tracing::warn!("[PatchBukkit] Timed out loading chunk ({chunk_x}, {chunk_z})");
-     }
++    }
 +    loaded
 +}
 +
@@ -8546,7 +8592,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
  }
  
  const LEGACY_GAMERULE_ALIASES: &[(&str, WitGameRule, bool)] = &[
-@@ -228,13 +340,36 @@ pub fn ffi_native_bridge_get_block_data_impl(
+@@ -228,13 +351,36 @@ pub fn ffi_native_bridge_get_block_data_impl(
      })
  }
  
@@ -8587,7 +8633,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
      };
      ensure_chunk_loaded(&world, request.x, request.z);
      world.set_block_state(
-@@ -249,6 +384,33 @@ pub fn ffi_native_bridge_set_block_data_impl(request: SetBlockDataRequest) -> Op
+@@ -249,6 +395,33 @@ pub fn ffi_native_bridge_set_block_data_impl(request: SetBlockDataRequest) -> Op
      Some(())
  }
  
@@ -8621,7 +8667,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
  pub fn ffi_native_bridge_spawn_particle_impl(request: SpawnParticleRequest) -> Option<()> {
      let ctx = CALLBACK_CONTEXT.get()?;
      let particle = particle_from_name(&request.particle).unwrap_or(WitParticle::Flame);
-@@ -306,6 +468,14 @@ pub fn ffi_native_bridge_get_worlds_impl(_request: EmptyRequest) -> Option<GetWo
+@@ -306,6 +479,14 @@ pub fn ffi_native_bridge_get_worlds_impl(_request: EmptyRequest) -> Option<GetWo
      Some(GetWorldsResponse { world_uuids })
  }
  
@@ -8636,7 +8682,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
  pub fn ffi_native_bridge_get_world_border_impl(
      request: GetWorldBorderRequest,
  ) -> Option<WorldBorderData> {
-@@ -320,8 +490,8 @@ pub fn ffi_native_bridge_get_world_border_impl(
+@@ -320,8 +501,8 @@ pub fn ffi_native_bridge_get_world_border_impl(
          speed: wb.get_target_speed(),
          warning_time: wb.get_warning_delay(),
          warning_blocks: wb.get_warning_distance(),
@@ -8647,7 +8693,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
          max_center_coordinate: wb.get_max_center_coordinate(),
      })
  }
-@@ -443,6 +613,7 @@ pub fn ffi_native_bridge_set_world_weather_impl(request: SetWorldWeatherRequest)
+@@ -443,6 +624,7 @@ pub fn ffi_native_bridge_set_world_weather_impl(request: SetWorldWeatherRequest)
  
  pub fn ffi_native_bridge_set_world_spawn_impl(request: SetWorldSpawnRequest) -> Option<()> {
      let world = find_world(request.world_uuid.as_ref())?;
@@ -8655,7 +8701,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
      world.set_spawn_location(WitWorldSpawnLocation {
          pos: WitBlockPos {
              x: request.x,
-@@ -682,6 +853,7 @@ pub fn ffi_native_bridge_set_chunk_force_loaded_impl(
+@@ -682,6 +864,7 @@ pub fn ffi_native_bridge_set_chunk_force_loaded_impl(
      request: SetChunkForceLoadedRequest,
  ) -> Option<()> {
      let world = find_world(request.world_uuid.as_ref())?;
@@ -8663,7 +8709,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
      world.set_chunk_force_loaded(request.x, request.z, request.forced);
      Some(())
  }
-@@ -690,9 +862,16 @@ pub fn ffi_native_bridge_get_force_loaded_chunks_impl(
+@@ -690,9 +873,16 @@ pub fn ffi_native_bridge_get_force_loaded_chunks_impl(
      request: GetForceLoadedChunksRequest,
  ) -> Option<GetForceLoadedChunksResponse> {
      let world = find_world(request.world_uuid.as_ref())?;
@@ -8680,7 +8726,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
          .map(|(x, z)| ChunkCoordProto { x, z })
          .collect();
      Some(GetForceLoadedChunksResponse { chunks })
-@@ -760,7 +939,7 @@ pub fn ffi_native_bridge_strike_lightning_impl(request: StrikeLightningRequest)
+@@ -760,7 +950,7 @@ pub fn ffi_native_bridge_strike_lightning_impl(request: StrikeLightningRequest)
  
  /// Converts unnamed root compound NBT (`[0x0A, entries..., 0x00]`) returned by WIT
  /// into Java `NbtIo`-compatible named root compound NBT (`[0x0A, 0x00, 0x00, entries..., 0x00]`).
@@ -8689,7 +8735,7 @@ index 19340a3d3eb470ea3dcc038f645a46459892f6fe..c67c69bd8a9d6a3ca0d23b396c923750
      if bytes.first() == Some(&0x0A) {
          let mut out = Vec::with_capacity(bytes.len() + 2);
          out.push(0x0A);
-@@ -775,7 +954,7 @@ fn unnamed_nbt_to_named(bytes: &[u8]) -> Vec<u8> {
+@@ -775,7 +965,7 @@ fn unnamed_nbt_to_named(bytes: &[u8]) -> Vec<u8> {
  
  /// Converts Java `NbtIo` named root compound NBT (`[0x0A, hi, lo, name..., entries..., 0x00]`)
  /// into unnamed root compound NBT (`[0x0A, entries..., 0x00]`) expected by WIT.
