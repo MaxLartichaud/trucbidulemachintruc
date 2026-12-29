@@ -2323,7 +2323,7 @@ index 0000000000000000000000000000000000000000..19efd2d6a70185c855507b37c91da685
 +    }
 +}
 diff --git a/java/patchbukkit/src/test/java/org/patchbukkit/loader/ProtocolPluginsLoadTest.java b/java/patchbukkit/src/test/java/org/patchbukkit/loader/ProtocolPluginsLoadTest.java
-index e0c3067a7874c91ca3ef47b58bf47bb816ce636e..f10bd2135504e839771952f81cf01c5967f6319b 100644
+index e0c3067a7874c91ca3ef47b58bf47bb816ce636e..04e16b9e8d6912b5a2ca9afd4debc775c4a1da84 100644
 --- a/java/patchbukkit/src/test/java/org/patchbukkit/loader/ProtocolPluginsLoadTest.java
 +++ b/java/patchbukkit/src/test/java/org/patchbukkit/loader/ProtocolPluginsLoadTest.java
 @@ -25,7 +25,7 @@ public class ProtocolPluginsLoadTest {
@@ -2344,7 +2344,25 @@ index e0c3067a7874c91ca3ef47b58bf47bb816ce636e..f10bd2135504e839771952f81cf01c59
          assertTrue(jarFile.exists(), "PacketEvents jar must exist");
  
          Plugin plugin = Bukkit.getPluginManager().loadPlugin(jarFile);
-@@ -115,7 +115,7 @@ public class ProtocolPluginsLoadTest {
+@@ -58,6 +58,17 @@ public class ProtocolPluginsLoadTest {
+         assertInstanceOf(org.bukkit.plugin.java.PluginClassLoader.class, plugin.getClass().getClassLoader(),
+                 "Plugin classloader must be an instance of org.bukkit.plugin.java.PluginClassLoader");
+ 
++        // Plugins locate their own JAR via the CodeSource (e.g. Oraxen extracts
++        // default configs on first enable); Paper's PluginClassLoader must
++        // provide a real location pointing at the plugin file (#41).
++        assertNotNull(plugin.getClass().getProtectionDomain().getCodeSource(),
++                "Plugin CodeSource must be present");
++        assertNotNull(plugin.getClass().getProtectionDomain().getCodeSource().getLocation(),
++                "Plugin CodeSource location must be present (#41)");
++        assertTrue(plugin.getClass().getProtectionDomain().getCodeSource().getLocation().getPath()
++                        .contains("PacketEvents"),
++                "Plugin CodeSource location must point at the plugin JAR");
++
+         // Test enable
+         assertDoesNotThrow(() -> Bukkit.getPluginManager().enablePlugin(plugin));
+         assertTrue(plugin.isEnabled(), "PacketEvents should be enabled");
+@@ -115,7 +126,7 @@ public class ProtocolPluginsLoadTest {
  
      @Test
      public void testLoadLuckPerms() throws Exception {
@@ -2353,7 +2371,7 @@ index e0c3067a7874c91ca3ef47b58bf47bb816ce636e..f10bd2135504e839771952f81cf01c59
          assertTrue(jarFile.exists(), "LuckPerms jar must exist");
  
          Plugin plugin = Bukkit.getPluginManager().loadPlugin(jarFile);
-@@ -132,7 +132,7 @@ public class ProtocolPluginsLoadTest {
+@@ -132,7 +143,7 @@ public class ProtocolPluginsLoadTest {
  
          Object meta = api.getClass().getMethod("getPluginMetadata").invoke(api);
          String version = (String) meta.getClass().getMethod("getVersion").invoke(meta);
@@ -4729,7 +4747,7 @@ index 2ceb8c01874414e3caa435cda7800b17964d1fe0..be598be80c11560afbffa2b592442291
          if let Some(ref agent_jar) = patchbukkit_jar {
              builder = builder.option(format!("-javaagent:{}", agent_jar.to_string_lossy()));
 diff --git a/rust/src/java/native_callbacks/command.rs b/rust/src/java/native_callbacks/command.rs
-index d0a85d33cd65ddd760817cbf1a57cd3a856f3f8d..182611cdd2734cc689fdf49b5928d2a236b6cbeb 100644
+index d0a85d33cd65ddd760817cbf1a57cd3a856f3f8d..024098706ee2b8fef70f3e894644b9c1e6349688 100644
 --- a/rust/src/java/native_callbacks/command.rs
 +++ b/rust/src/java/native_callbacks/command.rs
 @@ -31,34 +31,19 @@ pub fn ffi_native_bridge_register_command_impl(request: RegisterCommandRequest)
@@ -4775,7 +4793,22 @@ index d0a85d33cd65ddd760817cbf1a57cd3a856f3f8d..182611cdd2734cc689fdf49b5928d2a2
  
      if let Err(e) = plugin_context.register_permission(&WitPermission {
          node: permission.clone(),
-@@ -90,3 +75,27 @@ pub fn ffi_native_bridge_register_command_impl(request: RegisterCommandRequest)
+@@ -70,7 +55,13 @@ pub fn ffi_native_bridge_register_command_impl(request: RegisterCommandRequest)
+     }
+ 
+     {
+-        let _guard = COMMAND_REGISTER_LOCK.lock().unwrap();
++        // Recover from poisoning instead of unwrapping: registration is
++        // serialized only to keep concurrent plugin loads from interleaving
++        // command-tree mutations, and one panicked predecessor must not
++        // permanently break command registration for every later plugin.
++        let _guard = COMMAND_REGISTER_LOCK
++            .lock()
++            .unwrap_or_else(|poisoned| poisoned.into_inner());
+         register_java_wit_command(
+             &plugin_context,
+             primary_name.clone(),
+@@ -90,3 +81,27 @@ pub fn ffi_native_bridge_register_command_impl(request: RegisterCommandRequest)
  
      Some(())
  }

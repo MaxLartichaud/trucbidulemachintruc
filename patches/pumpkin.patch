@@ -26,8 +26,30 @@ index 0000000000000000000000000000000000000000..0aa2b26c8885abba1b5ed35415ef403a
 +  "max_ticks": 120,
 +  "setup_ticks": 0
 +}
+diff --git a/crates/pumpkin-api-macros/src/lib.rs b/crates/pumpkin-api-macros/src/lib.rs
+index 4883d18f09ff2cf04be6c006826e6acafd83175b..1ac3efde34a37938eab5fa72fe067dc3f48d4688 100644
+--- a/crates/pumpkin-api-macros/src/lib.rs
++++ b/crates/pumpkin-api-macros/src/lib.rs
+@@ -98,6 +98,17 @@ pub fn plugin_impl(_attr: TokenStream, item: TokenStream) -> TokenStream {
+         #[unsafe(no_mangle)]
+         pub static PUMPKIN_API_VERSION: u32 = pumpkin::plugin::PLUGIN_API_VERSION;
+ 
++        // Layout of the exported `METADATA` value as compiled into this
++        // plugin. The host loader compares these against its own layout
++        // before cloning `METADATA` across the ABI boundary, turning a
++        // same-version/different-layout mismatch (garbage lengths, ~140 TB
++        // allocation abort) into a clean load error.
++        #[unsafe(no_mangle)]
++        pub static METADATA_SIZE: usize = core::mem::size_of::<pumpkin::plugin::PluginMetadata>();
++
++        #[unsafe(no_mangle)]
++        pub static METADATA_ALIGN: usize = core::mem::align_of::<pumpkin::plugin::PluginMetadata>();
++
+         #input_struct
+ 
+         impl pumpkin::plugin::Plugin for #struct_ident {
 diff --git a/crates/pumpkin-command/src/node/dispatcher.rs b/crates/pumpkin-command/src/node/dispatcher.rs
-index 6035e8e1a1af71e24c1b660bf91aae089f04a473..50312e3d375606b514b68895b35bf8e158c5b169 100644
+index 6035e8e1a1af71e24c1b660bf91aae089f04a473..f9eb7c446c7ed8038d01159327d4939d57fb60eb 100644
 --- a/crates/pumpkin-command/src/node/dispatcher.rs
 +++ b/crates/pumpkin-command/src/node/dispatcher.rs
 @@ -18,6 +18,7 @@ use pumpkin_util::text::TextComponent;
@@ -283,7 +305,25 @@ index 6035e8e1a1af71e24c1b660bf91aae089f04a473..50312e3d375606b514b68895b35bf8e1
      }
  
      /// Gets all the commands usable in this dispatcher, sorted.
-@@ -1066,6 +1087,94 @@ mod test {
+@@ -952,12 +973,15 @@ impl<S: CommandSource> CommandDispatcher<S> {
+                     }
+                 } else if !children.is_empty() {
+                     let mut child_usages = Vec::new();
+-                    // TODO: Optimize this set algorithm while keeping insertion order.
++                    // Membership set for O(1) dedup while `child_usages`
++                    // preserves first-seen insertion order.
++                    let mut seen_usages = FxHashSet::default();
+                     for child in children {
+                         if let Some(child_usage_text) =
+                             self.get_usage_recursive(child, source, child_optional, true, None)
+-                            && !child_usages.contains(&child_usage_text)
++                            && !seen_usages.contains(&child_usage_text)
+                         {
++                            seen_usages.insert(child_usage_text.clone());
+                             child_usages.push(child_usage_text);
+                         }
+                     }
+@@ -1066,6 +1090,94 @@ mod test {
          assert_eq!(result, Ok(1));
      }
  
@@ -378,7 +418,7 @@ index 6035e8e1a1af71e24c1b660bf91aae089f04a473..50312e3d375606b514b68895b35bf8e1
      #[test]
      fn disabled_command_cannot_be_executed_directly() {
          // Guards the `/execute run <command>` bypass: a disabled command must be
-@@ -1282,11 +1391,11 @@ mod test {
+@@ -1282,11 +1394,11 @@ mod test {
  
          let denied_commands = dispatcher.get_all_permitted_commands(&PermissionSource(false));
          let allowed_commands = dispatcher.get_all_permitted_commands(&PermissionSource(true));
@@ -391,7 +431,7 @@ index 6035e8e1a1af71e24c1b660bf91aae089f04a473..50312e3d375606b514b68895b35bf8e1
          ] {
              assert!(!denied_commands.contains_key(name));
              assert!(allowed_commands.contains_key(name));
-@@ -1352,9 +1461,10 @@ mod test {
+@@ -1352,9 +1464,10 @@ mod test {
          );
  
          let source = DummySource::dummy();
@@ -2833,6 +2873,81 @@ index cbd47122ab8afe285bb228f0c0919876ba3ba5f6..20227522cab7dd6544ffa1ce0fd8cc76
              unsafe { Some(&*(std::ptr::from_ref::<dyn Payload>(self).cast::<T>())) }
          } else {
              None
+diff --git a/crates/pumpkin-core/src/plugin/loader/mod.rs b/crates/pumpkin-core/src/plugin/loader/mod.rs
+index 07a12eccad66a3168cb43e6554651f2f985e80b4..8a26b55e02a53f568eb5991b8c8c55daebbf9842 100644
+--- a/crates/pumpkin-core/src/plugin/loader/mod.rs
++++ b/crates/pumpkin-core/src/plugin/loader/mod.rs
+@@ -75,6 +75,15 @@ pub enum LoaderError {
+     #[error("Missing plugin metadata")]
+     MetadataMissing,
+ 
++    #[error(
++        "Plugin metadata layout mismatch for {symbol}: host layout is {host}, plugin was built with {plugin}; rebuild the plugin against this server build"
++    )]
++    MetadataLayoutMismatch {
++        symbol: String,
++        host: usize,
++        plugin: usize,
++    },
++
+     #[error("Missing plugin entrypoint")]
+     EntrypointMissing,
+ 
+diff --git a/crates/pumpkin-core/src/plugin/loader/native.rs b/crates/pumpkin-core/src/plugin/loader/native.rs
+index bc3a9cb54acc43e009ded29fd7a998392817b4fb..8193ee4996c91290b6d773a6b567113ad1f5f7e6 100644
+--- a/crates/pumpkin-core/src/plugin/loader/native.rs
++++ b/crates/pumpkin-core/src/plugin/loader/native.rs
+@@ -20,8 +20,9 @@ impl PluginLoader for NativePluginLoader {
+             let path = path.to_owned();
+ 
+             // SAFETY: Loading dynamic library from path configured by server administrator.
+-            let library = unsafe { Library::new(&path) }
+-                .map_err(|e| LoaderError::LibraryLoad(e.to_string()))?;
++            let library = unsafe { Library::new(&path) }.map_err(|e| {
++                LoaderError::LibraryLoad(format!("{e} (path: {})", path.display()))
++            })?;
+ 
+             // Ensure this plugin was built against a compatible Pumpkin plugin API version
+             // SAFETY: `PUMPKIN_API_VERSION` is an exported `u32` constant symbol created by `#[plugin_impl]`.
+@@ -39,6 +40,38 @@ impl PluginLoader for NativePluginLoader {
+                 });
+             }
+ 
++            // If the plugin was built with a `#[plugin_impl]` that exports its
++            // compiled `PluginMetadata` layout, verify it matches this host
++            // before cloning the metadata across the ABI boundary. A plugin
++            // built with the same API version but a different struct layout
++            // previously produced garbage lengths and a ~140 TB allocation
++            // abort (#17). Plugins built before these symbols existed keep
++            // the legacy behaviour (no symbols, no check).
++            // SAFETY: `METADATA_SIZE`/`METADATA_ALIGN`, when present, are
++            // exported `usize` statics created by `#[plugin_impl]`.
++            if let Ok(symbol) = library.get::<*const usize>(b"METADATA_SIZE") {
++                let plugin_size = unsafe { **symbol };
++                let host_size = core::mem::size_of::<PluginMetadata>();
++                if plugin_size != host_size {
++                    return Err(LoaderError::MetadataLayoutMismatch {
++                        symbol: "METADATA_SIZE".to_string(),
++                        host: host_size,
++                        plugin: plugin_size,
++                    });
++                }
++            }
++            if let Ok(symbol) = library.get::<*const usize>(b"METADATA_ALIGN") {
++                let plugin_align = unsafe { **symbol };
++                let host_align = core::mem::align_of::<PluginMetadata>();
++                if plugin_align != host_align {
++                    return Err(LoaderError::MetadataLayoutMismatch {
++                        symbol: "METADATA_ALIGN".to_string(),
++                        host: host_align,
++                        plugin: plugin_align,
++                    });
++                }
++            }
++
+             // 2. Extract Metadata (METADATA)
+             // `#[plugin_impl]` exports this as a `LazyLock`, since `PluginMetadata`
+             // owns its strings and can't be built in a const.
 diff --git a/crates/pumpkin-core/src/server/builtin_test_functions/mod.rs b/crates/pumpkin-core/src/server/builtin_test_functions/mod.rs
 index 92234161a0ad2d20faf7cc78dd62644a35417f7e..0d1378c59973e78898d98998e98cad00a423b4f3 100644
 --- a/crates/pumpkin-core/src/server/builtin_test_functions/mod.rs
@@ -4549,7 +4664,7 @@ index d7e2f6718ba78e1b45aae106ac9b8565eebaad1c..fe14b266b764c4319e6596db11810c65
          /// X and Z must be in the range [0, 15].
          get-block-entity: func(pos: block-pos) -> option<block-entity-type>;
 diff --git a/crates/pumpkin-plugin-host/src/player.rs b/crates/pumpkin-plugin-host/src/player.rs
-index d8e3873f03d5695ccc70603a607f0524929bffcc..8b00cd57d7e73a235534944fde809a1ca08ed8c3 100644
+index d8e3873f03d5695ccc70603a607f0524929bffcc..2c5fd32d034b4171f73b7cfbb0553386edd518aa 100644
 --- a/crates/pumpkin-plugin-host/src/player.rs
 +++ b/crates/pumpkin-plugin-host/src/player.rs
 @@ -37,10 +37,8 @@ use pumpkin_core::{
@@ -4563,7 +4678,54 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..8b00cd57d7e73a235534944fde809a1c
  };
  use pumpkin_inventory::{
      Clearable, Inventory as CoreInventory,
-@@ -1403,6 +1401,19 @@ impl Player {
+@@ -151,6 +149,46 @@ pub type Particle = crate::world::Particle;
+ #[api(import = "entity-statuses", generate_from)]
+ pub type EntityStatus = pumpkin_data::entity_status::EntityStatus;
+ 
++/// Drives an async core future to completion from a synchronous host method.
++///
++/// `#[api(blocking)]` host methods run inside the plugin's own call stack.
++/// Futures that dispatch events with `fire_blocking` (teleport, respawn)
++/// park the current thread until plugin handlers have run; polling such a
++/// future inline on that same thread deadlocks, because the handler can
++/// never execute (Pumpkin #5438, regression from #5138). Blocking on the
++/// future instead restores the pre-#5138 behaviour: the event dispatch,
++/// including guest handlers, completes before the call returns. Mirrors
++/// `pumpkin_native_wit::block_on` without depending on that crate.
++#[expect(
++    clippy::panic,
++    reason = "blocking a current-thread Tokio reactor would deadlock any async future that waits on another task"
++)]
++fn block_on_host<F: std::future::Future>(fut: F) -> F::Output {
++    match tokio::runtime::Handle::try_current() {
++        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
++            tokio::task::block_in_place(|| handle.block_on(fut))
++        }
++        Ok(_) => panic!(
++            "pumpkin-plugin-host cannot block_on from a current-thread Tokio runtime; use the multi-threaded runtime flavor"
++        ),
++        Err(_) => fallback_host_runtime().block_on(fut),
++    }
++}
++
++#[expect(
++    clippy::expect_used,
++    reason = "fallback Tokio runtime initialization failure is unrecoverable"
++)]
++fn fallback_host_runtime() -> &'static tokio::runtime::Runtime {
++    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
++    RUNTIME.get_or_init(|| {
++        tokio::runtime::Builder::new_current_thread()
++            .enable_all()
++            .build()
++            .expect("failed to start fallback host runtime for pumpkin-plugin-host")
++    })
++}
++
+ fn lock_ignore_poison<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+ }
+@@ -1403,6 +1441,19 @@ impl Player {
          Ok(())
      }
  
@@ -4583,7 +4745,42 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..8b00cd57d7e73a235534944fde809a1c
      /// Grants or denies a specific permission node for the player.
      pub fn set_permission(
          &self,
-@@ -2038,12 +2049,8 @@ impl Player {
+@@ -1902,7 +1953,8 @@ impl Player {
+     }
+ 
+     /// Teleports the player to another world at a specific position.
+-    pub async fn teleport_world(
++    #[api(blocking)]
++    pub fn teleport_world(
+         &self,
+         world_ref: World,
+         position: Position,
+@@ -1914,19 +1966,19 @@ impl Player {
+         let pitch = pitch.unwrap_or(level_info.spawn_pitch);
+         drop(level_info);
+ 
+-        Box::pin(self.0.teleport_world_with_cause(
++        block_on_host(self.0.teleport_world_with_cause(
+             world_ref,
+             position.into(),
+             Some(yaw),
+             Some(pitch),
+             TeleportCause::Plugin,
+-        ))
+-        .await;
++        ));
+     }
+ 
+     /// Forces the player to respawn.
+-    pub async fn respawn(&self) {
+-        Box::pin(self.0.respawn()).await;
++    #[api(blocking)]
++    pub fn respawn(&self) {
++        block_on_host(self.0.respawn());
+     }
+ 
+     /// Opens a GUI for the player.
+@@ -2038,12 +2090,8 @@ impl Player {
      /// Gives a status effect to the player.
      #[api(blocking)]
      pub fn add_effect(&self, effect: StatusEffectInstance) {
@@ -4597,7 +4794,7 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..8b00cd57d7e73a235534944fde809a1c
              duration: effect.duration as i32,
              amplifier: effect.amplifier,
              ambient: effect.ambient,
-@@ -2056,10 +2063,7 @@ impl Player {
+@@ -2056,10 +2104,7 @@ impl Player {
  
      /// Removes a status effect from the player.
      pub fn remove_effect(&self, effect: StatusEffectType) {
@@ -4609,7 +4806,7 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..8b00cd57d7e73a235534944fde809a1c
      }
  
      /// Clears all active status effects from the player.
-@@ -2070,17 +2074,13 @@ impl Player {
+@@ -2070,17 +2115,13 @@ impl Player {
      /// Checks if a status effect is currently applied to the player.
      #[must_use]
      pub fn has_effect(&self, effect: StatusEffectType) -> bool {
@@ -4629,7 +4826,7 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..8b00cd57d7e73a235534944fde809a1c
          StatusEffectInstance::try_from(&active).ok()
      }
  
-@@ -2689,10 +2689,15 @@ impl Player {
+@@ -2689,10 +2730,15 @@ impl Player {
      /// Returns the dimension identifier and block position of the player's last death, if recorded.
      #[must_use]
      pub fn get_last_death_location(&self) -> Option<(String, BlockPos)> {
@@ -4648,7 +4845,7 @@ index d8e3873f03d5695ccc70603a607f0524929bffcc..8b00cd57d7e73a235534944fde809a1c
      }
  
      /// Returns the view distance reported by the player's client settings.
-@@ -3070,7 +3075,7 @@ impl Player {
+@@ -3070,7 +3116,7 @@ impl Player {
          force: bool,
      ) {
          self.0
