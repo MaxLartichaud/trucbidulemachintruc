@@ -2885,7 +2885,7 @@ index 1c73c8a33a8920caad4809f2cf120d32bea57f7a..78215f73f46cc6ae2ef8c15588ca9642
  
      public static void createShadowOverworld(DedicatedServer server) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
-index 143c6b4d387ef825b10763f1818843807cd2331c..e60676399fee3d1acf888199fceef5aa6490fca2 100644
+index 143c6b4d387ef825b10763f1818843807cd2331c..f6a2896e3350ac61b649b14fc1b27e45445199fc 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SchedulerBridge.java
 @@ -15,7 +15,7 @@ import org.bukkit.craftbukkit.scheduler.CraftScheduler;
@@ -2917,6 +2917,35 @@ index 143c6b4d387ef825b10763f1818843807cd2331c..e60676399fee3d1acf888199fceef5aa
              return null;
          }
      }
+@@ -70,15 +72,22 @@ public final class SchedulerBridge {
+      * heartbeats run exclusively and deterministically on the worker thread.
+      */
+     public static void onServerTick() {
+-        if (fallbackTicker != null) {
+-            synchronized (SchedulerBridge.class) {
+-                if (fallbackTicker != null) {
+-                    fallbackTicker.shutdownNow();
+-                    fallbackTicker = null;
++        // FFM upcall entrypoint invoked from Rust: contain every failure here so no
++        // exception can escape across the native boundary (heartbeat itself is already
++        // guarded, but its prologue runs before its try block).
++        try {
++            if (fallbackTicker != null) {
++                synchronized (SchedulerBridge.class) {
++                    if (fallbackTicker != null) {
++                        fallbackTicker.shutdownNow();
++                        fallbackTicker = null;
++                    }
+                 }
+             }
++            heartbeat();
++        } catch (Throwable t) {
++            LOGGER.log(Level.SEVERE, "Error in tick heartbeat (FFM upcall boundary)", t);
+         }
+-        heartbeat();
+     }
+ 
+     /**
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/SectionBridge.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..21f2a2e7d71702a157a4364878ef7640b86b4bfd
@@ -3979,7 +4008,7 @@ index 0dc6c581c0e68ac8df22ad09a656e9de5d44f310..91735cffb57f8b0fe22d83043f05311e
                                      buf.getBytes(buf.readerIndex(), bytes);
                                      patchbukkit.bridge.NativeBridgeFfi.sendRawPacket(
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
-index 2292831fa7e46b7fac2657f24d6e543ce57877b2..044f581d7167e7e1f9b6d6a9592cae6605fd335f 100644
+index 2292831fa7e46b7fac2657f24d6e543ce57877b2..e39dc49bbb8f8ae136c3c019beed33ca5bbf5bc2 100644
 --- a/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/network/VirtualChannelManager.java
 @@ -37,7 +37,8 @@ public final class VirtualChannelManager {
@@ -4237,7 +4266,55 @@ index 2292831fa7e46b7fac2657f24d6e543ce57877b2..044f581d7167e7e1f9b6d6a9592cae66
                      }
                  }
              }
-@@ -858,7 +891,7 @@ public final class VirtualChannelManager {
+@@ -723,22 +756,31 @@ public final class VirtualChannelManager {
+         int payloadLen,
+         int isOutbound
+     ) {
+-        if (payloadLen < 0 || (payloadLen > 0 && payloadAddr == 0L)) return 0;
+-        UUID uuid = new UUID(uuidMsb, uuidLsb);
+-        PatchBukkitVirtualChannel channel = INSTANCE.getOrCreateChannel(uuid);
+-        if (channel == null || !channel.isActive() || !channel.hasCustomPipelineHandlers()) return 0;
+-
+-        byte[] payload = payloadLen > 0
+-            ? java.lang.foreign.MemorySegment.ofAddress(payloadAddr)
+-                .reinterpret(payloadLen)
+-                .toArray(java.lang.foreign.ValueLayout.JAVA_BYTE)
+-            : new byte[0];
+-
+-        if (isOutbound != 0) {
+-            return INSTANCE.handlePacketSent(uuid, packetId, payload) ? 1 : 0;
+-        }
+-        INSTANCE.handlePacketReceived(uuid, packetId, payload);
+-        return 0;
++        // This is an FFM upcall invoked from Rust through a transmuted function pointer.
++        // No exception may escape across that boundary (there is no unwinding path back
++        // into Java), so containment here is mandatory: 0 tells Rust to fall back to its
++        // own send/dispatch path.
++        try {
++            if (payloadLen < 0 || (payloadLen > 0 && payloadAddr == 0L)) return 0;
++            UUID uuid = new UUID(uuidMsb, uuidLsb);
++            PatchBukkitVirtualChannel channel = INSTANCE.getOrCreateChannel(uuid);
++            if (channel == null || !channel.isActive() || !channel.hasCustomPipelineHandlers()) return 0;
++
++            byte[] payload = payloadLen > 0
++                ? java.lang.foreign.MemorySegment.ofAddress(payloadAddr)
++                    .reinterpret(payloadLen)
++                    .toArray(java.lang.foreign.ValueLayout.JAVA_BYTE)
++                : new byte[0];
++
++            if (isOutbound != 0) {
++                return INSTANCE.handlePacketSent(uuid, packetId, payload) ? 1 : 0;
++            }
++            INSTANCE.handlePacketReceived(uuid, packetId, payload);
++            return 0;
++        } catch (Throwable t) {
++            LOGGER.log(Level.WARNING, "[VirtualChannelManager] Exception in packet upcall (FFM boundary)", t);
++            return 0;
++        }
+     }
+ 
+     public void handlePacketReceived(UUID uuid, int packetId, byte[] payload) {
+@@ -858,7 +900,7 @@ public final class VirtualChannelManager {
                                      java.lang.reflect.Field jtField = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("justTeleported");
                                      jtField.setAccessible(true);
                                      jtField.setBoolean(sp.connection, true);
