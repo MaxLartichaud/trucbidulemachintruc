@@ -437,7 +437,7 @@ jobs:
   publish:
     name: Publish release
     needs: [build, test-java, test-rust, test-core]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/arena/f0cfaf9d-trucbidulemachintruc'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/arena/f0cfaf9d-trucbidulemachintruc' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -464,7 +464,11 @@ jobs:
           test -s release-assets/libpatchbukkit.so
           test -s release-assets/patchbukkit.jar
           file release-assets/pumpkin
-          TAG="latest"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="latest"
+          fi
           (cd release-assets && sha256sum pumpkin libpatchbukkit.so patchbukkit.jar) > SHA256SUMS
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "Latest Release" --notes "Automated release build from ${GITHUB_SHA}" --target "$GITHUB_SHA" --prerelease
@@ -478,6 +482,8 @@ jobs:
           gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets --jq '{tagName,isDraft,isPrerelease,assets:[.assets[].name]}'
           gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft == false) and (.isPrerelease == true)' | grep -qx true
           gh release view "$TAG" --json assets --jq '[.assets[].name] | sort == ["SHA256SUMS","libpatchbukkit.so","patchbukkit.jar","pumpkin"]' | grep -qx true
-          git fetch origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push origin "refs/tags/$TAG" --force
+          if [ "$TAG" = "latest" ]; then
+            git fetch origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
+            git tag -f "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG" --force
+          fi
