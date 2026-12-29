@@ -56,10 +56,11 @@ jobs:
             chmod +x "$RUNNER_TEMP/sccache"
             echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
             echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
-            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+            mkdir -p "$RUNNER_TEMP/sccache-cache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cache" >> "$GITHUB_ENV"
             echo "SCCACHE_CACHE_SIZE=10G" >> "$GITHUB_ENV"
             "$RUNNER_TEMP/sccache" --version
-            echo "::notice title=sccache installed::sccache $ver wired as RUSTC_WRAPPER with the GitHub Actions cache backend"
+            echo "::notice title=sccache installed::sccache $ver wired as RUSTC_WRAPPER with a disk cache persisted via actions/cache"
           else
             echo "::warning title=sccache unavailable::Continuing without sccache"
           fi
@@ -67,6 +68,14 @@ jobs:
         run: |
           ./run.sh setup
           cp patchbukkit/rust/Cargo.lock "$RUNNER_TEMP/patchbukkit-lock-before"
+      - name: Cache sccache (release)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: sccache-build-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}
+          restore-keys: |
+            sccache-build-${{ runner.os }}-
+
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -220,10 +229,11 @@ jobs:
             chmod +x "$RUNNER_TEMP/sccache"
             echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
             echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
-            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+            mkdir -p "$RUNNER_TEMP/sccache-cache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cache" >> "$GITHUB_ENV"
             echo "SCCACHE_CACHE_SIZE=10G" >> "$GITHUB_ENV"
             "$RUNNER_TEMP/sccache" --version
-            echo "::notice title=sccache installed::sccache $ver wired as RUSTC_WRAPPER with the GitHub Actions cache backend"
+            echo "::notice title=sccache installed::sccache $ver wired as RUSTC_WRAPPER with a disk cache persisted via actions/cache"
           else
             echo "::warning title=sccache unavailable::Continuing without sccache"
           fi
@@ -236,6 +246,14 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('patchbukkit/java/build.gradle.kts', 'patchbukkit/java/settings.gradle.kts', 'patchbukkit/java/gradle.properties', 'patchbukkit/java/gradle/wrapper/gradle-wrapper.properties', 'patchbukkit/java/patchbukkit/build.gradle.kts') }}
           restore-keys: |
             gradle-${{ runner.os }}-
+      - name: Cache sccache (dev)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: sccache-testrust-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}
+          restore-keys: |
+            sccache-testrust-${{ runner.os }}-
+
       - name: Prepare pinned sources
         run: ./run.sh setup
       # Tests run in the dev profile (opt-level 0): identical logic coverage
@@ -296,13 +314,22 @@ jobs:
             chmod +x "$RUNNER_TEMP/sccache"
             echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
             echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
-            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+            mkdir -p "$RUNNER_TEMP/sccache-cache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cache" >> "$GITHUB_ENV"
             echo "SCCACHE_CACHE_SIZE=10G" >> "$GITHUB_ENV"
             "$RUNNER_TEMP/sccache" --version
-            echo "::notice title=sccache installed::sccache $ver wired as RUSTC_WRAPPER with the GitHub Actions cache backend"
+            echo "::notice title=sccache installed::sccache $ver wired as RUSTC_WRAPPER with a disk cache persisted via actions/cache"
           else
             echo "::warning title=sccache unavailable::Continuing without sccache"
           fi
+      - name: Cache sccache (dev)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: sccache-testcore-${{ runner.os }}-${{ hashFiles('pumpkin/Cargo.lock', 'patchbukkit/rust/Cargo.lock') }}
+          restore-keys: |
+            sccache-testcore-${{ runner.os }}-
+
       - name: Prepare pinned sources
         run: ./run.sh setup
       # Dev profile for the same reason as the PatchBukkit Rust job above.
