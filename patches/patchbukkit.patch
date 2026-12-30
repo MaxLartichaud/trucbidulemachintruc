@@ -3208,10 +3208,10 @@ index 67a14ef..387f450 100644
          public static void onExit(@Advice.This CraftPlayer player, @Advice.Argument(1) String message) {
 diff --git a/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PluginFolderLinks.java b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PluginFolderLinks.java
 new file mode 100644
-index 0000000..9e983b5
+index 0000000..7702521
 --- /dev/null
 +++ b/java/patchbukkit/src/main/java/org/patchbukkit/bootstrap/PluginFolderLinks.java
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,64 @@
 +package org.patchbukkit.bootstrap;
 +
 +import java.io.IOException;
@@ -3266,7 +3266,11 @@ index 0000000..9e983b5
 +                .redirectErrorStream(true)
 +                .start();
 +            String output = new String(mklink.getInputStream().readAllBytes());
-+            if (!mklink.waitFor(10, TimeUnit.SECONDS) || mklink.exitValue() != 0) {
++            if (!mklink.waitFor(10, TimeUnit.SECONDS)) {
++                mklink.destroyForcibly();
++                throw new IOException("mklink /J timed out: " + output.trim());
++            }
++            if (mklink.exitValue() != 0) {
 +                throw new IOException("mklink /J failed: " + output.trim());
 +            }
 +        }
@@ -10589,7 +10593,7 @@ index c8d1a56..22b8cdb 100644
      }
  }
 diff --git a/rust/src/wit.rs b/rust/src/wit.rs
-index 346098c..8228908 100644
+index 346098c..5e198e1 100644
 --- a/rust/src/wit.rs
 +++ b/rust/src/wit.rs
 @@ -4,7 +4,7 @@ use std::fmt::Write as _;
@@ -10609,7 +10613,29 @@ index 346098c..8228908 100644
      Entity as WitEntity, ExplosionInteraction as WitExplosionInteraction,
      HeightmapType as WitHeightmapType, LivingEntity as WitLivingEntity, World as WitWorld,
      WorldDifficulty as WitWorldDifficulty, WorldSpawnLocation as WitWorldSpawnLocation,
-@@ -451,10 +452,11 @@ impl Guest for PatchBukkitWitGuest {
+@@ -167,7 +168,12 @@ pub fn parse_block_state_id(block_state_str: &str) -> u16 {
+             .collect(),
+         None => Vec::new(),
+     };
+-    wit_world::resolve_block_state(clean_key, &props).unwrap_or(0)
++    wit_world::resolve_block_state(clean_key, &props).unwrap_or_else(|| {
++        // Never silently turn a block into air: callers (setBlock, generators) would
++        // destroy the block. Surface it so bad state strings are diagnosable.
++        tracing::warn!("[PatchBukkit] Unresolvable block state string {block_state_str:?}; treating as air");
++        0
++    })
+ }
+ 
+ /// Formats a WIT `BlockState` into a Minecraft block data string (e.g. `minecraft:stone[...]` ).
+@@ -215,6 +221,7 @@ pub fn format_block_state_id(state_id: u16) -> String {
+         }
+         out
+     } else {
++        tracing::warn!("[PatchBukkit] Unknown Pumpkin block state id {state_id}; formatting as air");
+         "minecraft:air".to_string()
+     }
+ }
+@@ -451,10 +458,11 @@ impl Guest for PatchBukkitWitGuest {
      fn handle_ai_goal_stop(_goal_id: u32, _server: WitServer, _entity: WitEntity) {}
  
      fn handle_generate_phase(
